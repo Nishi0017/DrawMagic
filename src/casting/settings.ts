@@ -23,4 +23,10 @@ export const palette = {
   wind: { hue: '#7feaca', light: '#e1fff4', shadow: '#1c9c99' },
   earth: { hue: '#eab369', light: '#ffe3a8', shadow: '#99613d' },
   neutral: { hue: '#ce9eff', light: '#f5e8ff', shadow: '#795cbf' },
+  steam: { hue: '#ecf7ff', light: '#ffffff', shadow: '#99c6df' },
+  lightning: { hue: '#bc83ff', light: '#fff06e', shadow: '#8056d9' },
+  lava: { hue: '#ff572a', light: '#ffb02f', shadow: '#592c24' },
+  ice: { hue: '#6cdaff', light: '#dbf9ff', shadow: '#467ab9' },
+  plant: { hue: '#6bdb62', light: '#c0f493', shadow: '#37652b' },
+  sand: { hue: '#eac465', light: '#ffe1a4', shadow: '#b37e3e' },
 } as const

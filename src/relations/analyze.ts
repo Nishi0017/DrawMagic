@@ -13,6 +13,7 @@ type PairGeometry = {
   overlap: 'partial' | 'coincident' | null
   intersections: Point[]
   contacts: Point[]
+  interior: { fractions: [number, number]; endpoints: [[number, number], [number, number]] }
 }
 
 interface Element {
@@ -41,6 +42,7 @@ function compare(a: Element, b: Element, tolerance: number): PairGeometry {
   const signedA = a.samples.map(p => signedGap(p, tb))
   const signedB = b.samples.map(p => signedGap(p, ta))
   const near = (gaps: number[]) => gaps.filter(value => Math.abs(value) <= tolerance).length / gaps.length
+  const interior = (gaps: number[]) => gaps.filter(value => value > tolerance).length / gaps.length
   const inside = (gaps: number[]) => gaps.some(value => value > tolerance)
   const outside = (gaps: number[]) => gaps.some(value => value < -tolerance)
   const duplicate = ta.closed === tb.closed && a.shape.kind !== 'dot' && b.shape.kind !== 'dot' &&
@@ -49,6 +51,10 @@ function compare(a: Element, b: Element, tolerance: number): PairGeometry {
   const pair: PairGeometry = {
     ids: [a.shape.id, b.shape.id], concentric: false,
     overlap: duplicate ? 'coincident' : null, intersections: [], contacts: [],
+    interior: {
+      fractions: [interior(signedA), interior(signedB)],
+      endpoints: [[signedA[0], signedA.at(-1)!], [signedB[0], signedB.at(-1)!]],
+    },
   }
   if (duplicate) return pair
 

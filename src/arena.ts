@@ -10,6 +10,9 @@ import { flightPoint, makeFlight, shotOrigin } from './casting/trajectory.ts'
 import { palette, rangeSettings as s } from './casting/settings.ts'
 import type { PaperArrival } from './casting/sync.ts'
 
+const appearance = (spell: BasicMagic) => spell.fusion?.primary ?? spell.element
+const accent = (spell: BasicMagic) => spell.fusion?.secondary ?? spell.element
+
 interface Animation {
   age: number
   duration: number
@@ -122,19 +125,20 @@ export function createArena(canvas: HTMLCanvasElement) {
   }
 
   function impact(spell: BasicMagic, radius: number) {
+    const element = appearance(spell)
     targetPulse = 1
-    targetColor = art.looks[spell.element].color
+    targetColor = art.looks[element].color
     const now = performance.now()
-    if (now - (lastImpact.get(spell.element) ?? -Infinity) < 45) {
+    if (now - (lastImpact.get(element) ?? -Infinity) < 45) {
       // A simultaneous volley shares one large flash at the same target.
       effectsAt(spell, target, 'impact', 0.34, true)
       return
     }
-    lastImpact.set(spell.element, now)
+    lastImpact.set(element, now)
     const impactPoint = target.clone().add(new T.Vector3(0, 0, 0.08))
     const growth = Math.min(1.3, radius * 5)
-    const material = art.looks[spell.element].shell.clone()
-    const flash = new T.Mesh(spell.element === 'earth' ? art.gem : art.sphere, material)
+    const material = art.looks[element].shell.clone()
+    const flash = new T.Mesh(element === 'earth' ? art.gem : art.sphere, material)
     flash.position.copy(impactPoint)
     flash.scale.setScalar(0.16)
     scene.add(flash)
@@ -143,12 +147,13 @@ export function createArena(canvas: HTMLCanvasElement) {
       const t = age / flashTime
       material.opacity = (reduced.matches ? 0.32 : 0.62) * (1 - t) ** 1.5
       const size = 0.16 + (0.25 + growth * 0.31) * (1 - (1 - t) ** 2)
-      flash.scale.set(size, size * (spell.element === 'wind' ? 0.65 : 1), size * 0.65)
+      flash.scale.set(size, size * (element === 'wind' ? 0.65 : 1), size * 0.65)
     }, () => {
       flash.removeFromParent()
       material.dispose()
     })
-    switch (spell.element) {
+    if (spell.fusion?.secondary) emit(impactPoint, accent(spell), 9, 1.8, 0.88, -1.6, 0.37)
+    switch (element) {
       case 'fire':
         emit(impactPoint, 'fire', 24, 2.65, 1.65, 0.8, 0.42)
         pulse(impactPoint, 'fire', 0.55 + growth * 0.94, 0.34)
@@ -175,29 +180,38 @@ export function createArena(canvas: HTMLCanvasElement) {
           }, () => rock.removeFromParent())
         }
         break
-      case 'neutral':
-        emit(impactPoint, 'neutral', 18, 2.25, 0.75, -1.5, 0.39)
-        pulse(impactPoint, 'neutral', 0.4 + growth * 0.4, 0.30)
+      case 'steam':
+        emit(impactPoint, 'water', 10, 1.8, 0.9, -5, 0.39)
+        emit(impactPoint, element, 18, 1.3, 1.4, 0, 0.53)
+        break
+      case 'sand':
+        emit(impactPoint, element, 27, 2.05, 0.28, -2.4, 0.46)
+        pulse(impactPoint, element, 0.8, 0.38, false, true)
+        break
+      default:
+        emit(impactPoint, element, 18, 2.25, 0.75, -1.5, 0.39)
+        pulse(impactPoint, element, 0.4 + growth * 0.4, 0.30)
         break
     }
     effectsAt(spell, impactPoint, 'impact', growth)
   }
 
   function wall(spell: BasicMagic, center: T.Vector3) {
-    const color = art.looks[spell.element].color
+    const element = appearance(spell)
+    const color = art.looks[element].color
     const geometry = new T.CircleGeometry(0.92, 6)
-    const material = art.looks[spell.element].shell.clone()
+    const material = art.looks[element].shell.clone()
     material.side = T.DoubleSide
     const shield = new T.Mesh(geometry, material)
     shield.position.copy(center).addScaledVector(forward, 0.52)
     shield.quaternion.copy(camera.quaternion)
-    const edge = new T.Mesh(art.ring, art.looks[spell.element].core)
+    const edge = new T.Mesh(art.ring, art.looks[accent(spell)].core)
     edge.scale.setScalar(0.96)
     shield.add(edge)
     scene.add(shield)
     effectsAt(spell, shield.position, 'deployment', 0.5)
     const duration = s.barrierSeconds + (spell.behavior?.outer.circleLayers ?? 0) * 0.08
-    emit(shield.position, spell.element, 16, 2.1, 0.35, 0, 0.32)
+    emit(shield.position, element, 16, 2.1, 0.35, 0, 0.32)
     animate(duration, age => {
       const enter = Math.min(1, age / 0.14)
       const fade = Math.min(1, (duration - age) / 0.28)
@@ -215,12 +229,13 @@ export function createArena(canvas: HTMLCanvasElement) {
 
   function fireShot(spell: BasicMagic, start: T.Vector3, radius: number, laser: boolean) {
     if (activeShots >= s.concurrentShots) return
+    const element = appearance(spell)
     const behavior = spell.behavior
     const penetration = behavior?.aids.includes('penetration')
     const homing = behavior?.aids.includes('homing') ? behavior.homingTrajectory : null
     const curve = makeFlight(start, target, behavior?.trajectory ?? homing, homing, radius)
     const outbound = target.clone().sub(curve.getPoint(0.94)).normalize().multiplyScalar(s.penetrationDistance)
-    emit(start, spell.element, laser ? 5 : 6, 1.13, 0.4, -1.6, 0.19)
+    emit(start, element, laser ? 5 : 6, 1.13, 0.4, -1.6, 0.19)
     if (laser) {
       const points = Array.from({ length: 21 }, (_, i) => flightPoint(curve, i / 20, radius))
       if (penetration) {
@@ -230,12 +245,12 @@ export function createArena(canvas: HTMLCanvasElement) {
       }
       const duration = s.laserSeconds + (penetration ? 0.10 : 0)
       const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, 0.037 + radius * 0.23, 6, false)
-      const material = art.looks[spell.element].shell.clone()
+      const material = art.looks[element].shell.clone()
       material.opacity = 0.95
       const beam = new T.Mesh(geometry, material)
-      const thread = new T.Line(new T.BufferGeometry().setFromPoints(points), art.looks[spell.element].filaments)
+      const thread = new T.Line(new T.BufferGeometry().setFromPoints(points), art.looks[accent(spell)].filaments)
       beam.add(thread)
-      const marker = penetration ? new T.Mesh(art.gem, art.looks[spell.element].core) : undefined
+      const marker = penetration ? new T.Mesh(art.gem, art.looks[element].core) : undefined
       if (marker) {
         marker.position.copy(target)
         marker.scale.setScalar(radius * 0.62)
@@ -262,7 +277,7 @@ export function createArena(canvas: HTMLCanvasElement) {
       return
     }
 
-    const { group, parts } = art.projectile(spell.element, activeShots < 12 && frameMs < 26 && !reduced.matches)
+    const { group, parts } = art.projectile(element, activeShots < 12 && frameMs < 26 && !reduced.matches)
     group.scale.setScalar(radius)
     group.position.copy(start)
     scene.add(group)
@@ -272,7 +287,7 @@ export function createArena(canvas: HTMLCanvasElement) {
     const tailGeometry = new T.BufferGeometry()
     const tailPoints = new T.BufferAttribute(new Float32Array(27), 3).setUsage(T.DynamicDrawUsage)
     tailGeometry.setAttribute('position', tailPoints)
-    const tail = new T.Line(tailGeometry, art.looks[spell.element].filaments)
+    const tail = new T.Line(tailGeometry, art.looks[accent(spell)].filaments)
     tail.frustumCulled = false
     scene.add(tail)
     let hit = false, nextSpark = 0
@@ -293,9 +308,9 @@ export function createArena(canvas: HTMLCanvasElement) {
           group.quaternion.setFromUnitVectors(modelForward, work)
         }
       }
-      parts.rotateZ(dt * (spell.element === 'earth' ? 7.5 : 4.2))
-      if (spell.element === 'fire') parts.scale.setScalar(0.98 + Math.sin(age * 59) * 0.11)
-      if (spell.element === 'water') parts.scale.set(1 + Math.sin(age * 28) * 0.09, 1, 1.14)
+      parts.rotateZ(dt * (element === 'earth' ? 7.5 : 4.2))
+      if (element === 'fire') parts.scale.setScalar(0.98 + Math.sin(age * 59) * 0.11)
+      if (element === 'water') parts.scale.set(1 + Math.sin(age * 28) * 0.09, 1, 1.14)
       for (let i = 0; i < tailPoints.count; i++) {
         positionAt(Math.max(0, age - i * 0.015), work)
         tailPoints.setXYZ(i, work.x, work.y, work.z)
@@ -303,7 +318,9 @@ export function createArena(canvas: HTMLCanvasElement) {
       tailPoints.needsUpdate = true
       if (age >= nextSpark) {
         nextSpark = age + (frameMs > 25 ? 0.115 : 0.046)
-        emit(group.position, spell.element, 2, 0.37, spell.element === 'fire' ? 0.44 : 0.03, -0.75, 0.21)
+        const mist = element === 'steam' || element === 'sand'
+        emit(group.position, accent(spell), mist ? 4 : 2, mist ? 0.62 : 0.37,
+          element === 'fire' ? 0.44 : mist ? 0.22 : 0.03, -0.75, mist ? 0.36 : 0.21)
       }
       if (!hit && age >= travel) {
         hit = true
@@ -357,7 +374,7 @@ export function createArena(canvas: HTMLCanvasElement) {
     const offset = new T.Vector3(arrival.x * 2 - 1, 1 - arrival.y * 2, 0.32).unproject(camera)
       .sub(camera.position).normalize()
     const center = camera.position.clone().addScaledVector(offset, 2.35 / Math.max(0.2, forward.dot(offset)))
-    const first = spells[0].element
+    const first = appearance(spells[0])
     arrival.color = palette[first].hue
     makeSigil(cast, arrival, center, width, first)
     // Start the handoff with a short paper-sized flash and a shower of ink light.
