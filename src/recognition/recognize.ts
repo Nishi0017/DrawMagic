@@ -1,6 +1,6 @@
 import type { Sheet, Stroke } from '../parchment/sheet.ts'
 import { classify, dimensions, isClosed, type Match } from './classify.ts'
-import { bounds, distance, mean, mix, type Point } from './geometry.ts'
+import { bounds, distance, mean, mix, resample, type Point } from './geometry.ts'
 import { recognitionSettings as s } from './settings.ts'
 
 export interface Shape extends Match {
@@ -12,6 +12,7 @@ export interface Shape extends Match {
   angle: number
   order: number
   completedAt: number
+  outline?: Point[]
 }
 
 interface Endpoint {
@@ -98,7 +99,7 @@ export function recognizeSheet(sheet: Sheet): Shape[] {
   const shapes: Shape[] = []
   const grouped = new Set<number>()
 
-  function add(indices: number[], result: Match) {
+  function add(indices: number[], result: Match, closedPath?: readonly Point[]) {
     const group = [...indices].sort((a, b) => a - b).map(i => strokes[i])
     const points = group.flatMap(stroke => stroke.points)
     const box = bounds(points)
@@ -116,17 +117,20 @@ export function recognizeSheet(sheet: Sheet): Shape[] {
       angle: result.angle ?? axis,
       order: Math.max(...indices),
       completedAt: group.at(-1)!.points.at(-1)!.time,
+      outline: closedPath && result.kind !== 'unknown' ? resample(closedPath, s.samples, true) : undefined,
     })
   }
 
   for (const { indices, path } of joinClosedStrokes(strokes, scale, open)) {
     const result = classify(path, scale, true)
     if (result.kind === 'unknown' || result.kind === 'dot') continue
-    add(indices, result)
+    add(indices, result, path)
     for (const index of indices) grouped.add(index)
   }
   strokes.forEach((stroke, index) => {
-    if (!grouped.has(index)) add([index], classify(stroke.points, scale, candidates[index].closed))
+    if (grouped.has(index)) return
+    const { closed } = candidates[index]
+    add([index], classify(stroke.points, scale, closed), closed ? stroke.points : undefined)
   })
   return shapes.sort((a, b) => a.order - b.order).map((shape, order) => ({ ...shape, order }))
 }

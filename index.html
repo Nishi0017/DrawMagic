@@ -16,6 +16,11 @@
             <h2 id="analysis-title">図形解析</h2>
             <button id="analysis-export" type="button" disabled>JSONを書き出す</button>
           </header>
+          <div id="analysis-views" role="group" aria-label="解析の表示項目">
+            <button type="button" data-view="shapes" aria-pressed="true">図形</button>
+            <button type="button" data-view="relations" aria-pressed="false">関係</button>
+            <button type="button" data-view="hierarchy" aria-pressed="false">階層</button>
+          </div>
           <p id="analysis-status" role="status"></p>
           <ol></ol>
         </section>
