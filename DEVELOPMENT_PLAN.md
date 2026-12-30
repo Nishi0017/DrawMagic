@@ -52,8 +52,9 @@
 
 ## 引き継ぎ欄
 
-- Phase 2-C まで実装済み。Phase 3 は最新の `main` から始める。魔法生成に渡す単位は元の `Sheet`、`shapes`、`structure`、`evaluation`。解析タブの JSON は `schemaVersion: 3`。
-- `src/recognition/worker.ts` が `recognizeSheet`、`createRelationAnalyzer`、`evaluateMagicCircle` を順に実行する。`shapes[].id` で `structure.hierarchy`、`connections`、`relations`、`order` と `evaluation.shapes[].shapeId` を結び付ける。接続線の二重計上を避けるには `connectorShapeIds` を使う。3層を超えた図形は `rawDepth` と `foldedInto` も参照できる。
-- `src/evaluation/` に個別精度、全体の幾何学量、総合評価がある。精度は認識信頼度と別で、種類別の適合・閉合・運筆を使う。辺の均一性と対称性は参考指標。複雑度は重複を除いた図形・接続などの寄与を飽和させる。設定は `src/evaluation/settings.ts`。従来の `shapes[].precision` は Phase 2-A の暫定値なので、生成には `evaluation.accuracy` と個別評価を優先する。
-- 閉領域・占有面積・対称性・重複は紙の長辺112セルの格子による近似。微小な隙間や密な交点は格子や輪郭の簡略化で結果が変わる。曖昧な接続は成立させず、認識できない紋様は未知のまま運筆を評価する。実機での採点と負荷は未計測。
-- 発動時は既存の `parchment:send` が元の `Sheet` を渡す。表示用ワーカーは編集中の最新版だけを採用するため、Phase 3 では発動した紙と評価結果を結び付ける処理を別途設ける。
+- **現在地**　Phase 3-B まで main に反映・公開済み。羊皮紙の描画と剥離、図形・関係・評価の解析、四元素・無属性の基本魔法、形態・補助効果・発射配置・軌道・外周補正の生成が動作する。魔法タブの2Dプレビューと JSON（`schemaVersion: 5`）で結果を確認できる。
+- **取得するデータ**　`src/recognition/protocol.ts` の `AnalysisResult` に `shapes`、`structure`、`evaluation`、`magic: MagicGeneration` がある。ワーカー（`src/recognition/worker.ts`）は同じ紙から順に生成する。魔法の単位は `magic.spells[]: BasicMagic[]`（`src/magic/generate.ts`）。属性は `element`、四元素の実効形態は `behavior.delivery`、無属性は `form` を参照する。`MagicBehavior`（`src/magic/behavior.ts`）には `shots`、`trajectory`、`homingTrajectory`、`effects`、`aids`、`outer` がある。発射位置と軌道の2D座標は x が右、y が下。3Dへの変換は試射側で行う。
+- **発動イベント**　`src/parchment/input.ts` は送り出し時に `parchment:send` を発火し、`detail` に元の `Sheet` を渡す。`src/magic/analysis-queue.ts` が紙ごとに筆画を退避し、同じ紙の解析を再利用するかワーカーに回す。確定後に `src/recognition/debug.ts` が `.game` から `magic:cast` を発火する。試射はこのイベントの `detail: Cast`（`id`、`sheet`、`analysis`）から取得する。解析済みなら即時、未解析なら応答後に発火し、連続発動でも次の紙の解析とは混ざらない。羊皮紙演出の到達・終了とは同期していない。
+- **描画の接点**　`src/parchment/input.ts` は送り出す紙と筆跡を Canvas に退避し、下を白紙に戻す。`src/parchment/lift.ts` の姿勢と描画処理を使い、2Dオーバーレイを `requestAnimationFrame` で持ち上げ、発光・フェード後に除去する。`src/arena.ts` の `createArena` は上画面に Three.js のシーン、透視カメラ、グリッドを作る。`src/main.ts` が初回とリサイズ時に描画関数を呼ぶ構成で、常時の3D描画ループはまだない。
+- **次の作業**　最新の main から Phase 4-A（3D魔法試射）を Phase 3-C より先に実施する。確定した `magic:cast` を上画面の試射に接続し、既存の属性・形態・発射位置・軌道データを使って見た目の違いと連続試射を確認する。認識・採点・魔法生成のルール、羊皮紙の操作と2D演出、公開設定は維持する。属性融合、具体的な威力・失敗判定、対戦処理は対象外。
+- **既知の制約**　付け根のずれや適用先の曖昧さで、補助線・補助紋が未適用になることがある。障壁の発射配列は空で、無属性には `behavior` がない。3Dでの挙動と実機性能は未検証。クラウドから公開ページへの直接アクセスは HTTP 403 で、公開は Actions の成功で確認済み。
