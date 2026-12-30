@@ -58,29 +58,30 @@ test('accepts distorted triangles, slight slant and short endpoints in either dr
   }
 })
 
-test('rejects extensions, line offsets, near-apex marks, steep strokes and duplicate crossbars', () => {
-  for (const line of [
-    [p(175, 142), p(253, 142)],
-    [p(240, 142), p(319, 142)],
-    [p(74, 72), p(224, 72)],
-    [p(80, 90), p(212, 183)],
-    [p(110, 145), p(182, 145)],
-  ]) {
-    const result = base(path(up), line)
+test('does not turn trajectory lines, detached marks or duplicate crossbars into elements', () => {
+  for (const [line, isExtension] of [
+    [[p(175, 142), p(253, 142)], true],
+    [[p(240, 142), p(319, 142)], false],
+    [[p(74, 72), p(224, 72)], false],
+    [[p(80, 90), p(212, 183)], true],
+    [[p(110, 145), p(182, 145)], false],
+  ] as const) {
+    const result = base(path(up), [...line])
     assert.equal(result.spells[0].element, 'fire')
-    assert.deepEqual(result.unusedStrokeIds, [1])
+    assert.deepEqual(result.unusedStrokeIds, isExtension ? [] : [1])
+    assert.equal(result.spells[0].behavior?.delivery, isExtension ? 'laser' : 'projectile')
   }
   const result = base(path(up), bar, [p(70, 152), p(224, 151)])
   assert.equal(result.spells[0].element, 'fire')
   assert.equal(result.spells[0].reason.ambiguousBars!.length, 2)
 })
 
-test('uses an outer circle once and keeps independent elemental components', () => {
+test('assigns a shared exterior circle to the clearly closer mark and keeps elemental components independent', () => {
   const smallUp = [p(104, 104), p(141, 170), p(68, 170)]
   const smallDown = [p(185, 104), p(251, 104), p(218, 166)]
-  const result = base(ring(163, 147, 114), path(smallUp), path(smallDown), ring(315, 103, 25))
+  const result = base(ring(140, 143, 123), path(smallUp), path(smallDown), ring(315, 103, 25))
   assert.deepEqual(result.spells.map(spell => spell.element), ['fire', 'water'])
-  assert.deepEqual(result.spells.map(spell => spell.borders.map(border => border.shapeId)), [['shape-0'], ['shape-0']])
+  assert.deepEqual(result.spells.map(spell => spell.borders.map(border => border.shapeId)), [['shape-0'], []])
   assert.deepEqual(result.borderShapeIds, ['shape-0'])
   assert.deepEqual(result.usedStrokeIds, [0, 1, 2])
   assert.deepEqual(result.unusedStrokeIds, [3])
