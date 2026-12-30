@@ -1,7 +1,9 @@
 import { createArena } from './arena.ts'
 import { canvasSize } from './canvas-size.ts'
 import { setupParchment } from './parchment/input.ts'
+import { setupRecognitionDebug } from './recognition/debug.ts'
 import './style.css'
+import './recognition/debug.css'
 
 const arena = document.querySelector<HTMLCanvasElement>('#arena')!
 const arenaStatus = document.querySelector<HTMLParagraphElement>('#arena-status')!
@@ -23,4 +25,6 @@ function resizeArena() {
 const observer = new ResizeObserver(resizeArena)
 observer.observe(arena)
 window.addEventListener('resize', resizeArena)
-setupParchment(document.querySelector<HTMLElement>('.parchment')!, arena)
+const game = document.querySelector<HTMLElement>('.game')!
+const onSheetChange = setupRecognitionDebug(game)
+setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, onSheetChange)

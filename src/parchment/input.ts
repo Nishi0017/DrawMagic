@@ -10,7 +10,7 @@ type Gesture =
   | { kind: 'ink'; id: number; stroke: Stroke; painted: number; leftPaper: boolean }
   | { kind: 'peel'; id: number; originX: number; originY: number; distance: number; moved: boolean }
 
-export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement) {
+export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onSheetChange: (sheet?: Sheet) => void) {
   const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
   const bed = panel.querySelector<HTMLElement>('.paper-bed')!
   const grip = panel.querySelector<HTMLButtonElement>('#peel')!
@@ -149,6 +149,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement) {
     nextId = 0
     repaint()
     updateControls()
+    onSheetChange()
     status.textContent = '羊皮紙を送り出しました。次の白紙に描けます。'
     // Hand off the original geometry and timing independently of the bitmap.
     panel.dispatchEvent(new CustomEvent<Sheet>('parchment:send', { bubbles: true, detail: sentSheet }))
@@ -238,6 +239,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement) {
         addSample(event, active)
         sheet!.strokes.push(active.stroke)
         paintInk(ctx, sheet!, viewport(), active.stroke.points, active.painted)
+        onSheetChange(sheet)
         status.textContent = ''
       } else {
         if (!sheet!.strokes.length) sheet = undefined
@@ -273,6 +275,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement) {
     if (!sheet.strokes.length) sheet = undefined
     repaint()
     updateControls()
+    onSheetChange(sheet)
   })
   clear.addEventListener('click', () => {
     if (gesture) return
@@ -280,6 +283,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement) {
     sheet = undefined
     repaint()
     updateControls()
+    onSheetChange()
   })
   grip.addEventListener('click', event => {
     if (event.detail === 0 && !gesture && sheet?.strokes.length) sendPaper(0)

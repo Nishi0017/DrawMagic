@@ -10,6 +10,15 @@
     <main class="game">
       <section class="arena" aria-labelledby="arena-title">
         <h1 id="arena-title">描け、魔法</h1>
+        <button id="analysis-toggle" type="button" aria-controls="analysis" aria-pressed="false">解析</button>
+        <section id="analysis" aria-labelledby="analysis-title" hidden>
+          <header>
+            <h2 id="analysis-title">図形解析</h2>
+            <button id="analysis-export" type="button" disabled>JSONを書き出す</button>
+          </header>
+          <p id="analysis-status" role="status"></p>
+          <ol></ol>
+        </section>
         <canvas id="arena" aria-label="決闘場の3D画面"></canvas>
         <p id="arena-status" role="status" hidden>この環境では3D画面を表示できません。</p>
       </section>
@@ -23,6 +32,7 @@
         </div>
         <div class="paper-bed">
           <canvas id="paper" aria-label="羊皮紙の描画領域"></canvas>
+          <canvas id="analysis-overlay" aria-hidden="true" hidden></canvas>
         </div>
         <button id="peel" type="button" aria-label="羊皮紙を送り出す" aria-disabled="true">
           <span aria-hidden="true">⌃</span> 送り出す
