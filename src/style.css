@@ -1,0 +1,67 @@
+:root {
+  color-scheme: dark;
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", serif;
+  background: #151627;
+  color: #f5e4c8;
+}
+
+body {
+  margin: 0;
+}
+
+.game {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  width: min(100%, 36rem);
+  height: 100vh;
+  height: 100dvh;
+  margin-inline: auto;
+  box-shadow: 0 0 3rem #080811a6;
+}
+
+.arena,
+.parchment {
+  position: relative;
+  overflow: hidden;
+}
+
+.arena {
+  background: #25233a;
+}
+
+h1 {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  margin: 0;
+  padding: 1.25rem 1rem;
+  text-align: center;
+  font-size: clamp(1.25rem, 5vw, 1.75rem);
+  letter-spacing: 0.12em;
+}
+
+#arena-status {
+  position: absolute;
+  inset: 45% 1rem auto;
+  text-align: center;
+}
+
+.parchment {
+  border: 1px solid #98724a;
+  background: radial-gradient(ellipse at center, #f7e9ca, #dbc090);
+}
+
+.parchment::after {
+  position: absolute;
+  inset: 0.75rem;
+  border: 1px solid #94704766;
+  pointer-events: none;
+  content: "";
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

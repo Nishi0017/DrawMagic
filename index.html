@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#151627">
+    <title>描け、魔法</title>
+  </head>
+  <body>
+    <main class="game">
+      <section class="arena" aria-labelledby="arena-title">
+        <h1 id="arena-title">描け、魔法</h1>
+        <canvas id="arena" aria-label="決闘場の3D画面"></canvas>
+        <p id="arena-status" role="status" hidden>この環境では3D画面を表示できません。</p>
+      </section>
+      <section class="parchment" aria-label="羊皮紙">
+        <canvas id="paper" aria-label="羊皮紙の描画領域"></canvas>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
