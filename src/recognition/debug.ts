@@ -4,8 +4,20 @@ import type { Shape } from './recognize.ts'
 import type { ShapeKind } from './classify.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
 import type { Point } from './geometry.ts'
+import type { MagicEvaluation } from '../evaluation/evaluate.ts'
+import type { Metric } from '../evaluation/shape-quality.ts'
 
-type View = 'shapes' | 'relations' | 'hierarchy'
+const metrics: Record<Metric, string> = {
+  roundness: '真円度', straightness: '直線性', closure: '閉合', vertexAngles: '角度精度',
+  sideUniformity: '辺長均一性', smoothness: '滑らかさ', symmetry: '形状対称性',
+  idealFit: '形状への適合', reversals: '折り返しの少なさ',
+}
+
+const complexityNames = {
+  forms: '独立図形', regions: '閉領域', intersections: '交点', connections: '接続', layers: '階層', ink: '有効な線量',
+}
+
+type View = 'shapes' | 'relations' | 'hierarchy' | 'evaluation'
 
 const names: Record<ShapeKind, string> = {
   dot: '点', line: '直線', circle: '円', ellipse: '楕円',
@@ -35,9 +47,12 @@ export function setupRecognitionDebug(game: HTMLElement) {
     // The parchment still works if the browser or site blocks workers.
   }
   let revision = 0
+  let inFlight = false
   let sheet: Sheet | undefined
   let shapes: Shape[] = []
   let structure: RelationAnalysis | undefined
+  let evaluation: MagicEvaluation | undefined
+  let evaluationMs = 0
   let view: View = 'shapes'
   let relationMs = 0
   let state: 'ready' | 'pending' | 'error' = worker ? 'ready' : 'error'
@@ -145,7 +160,10 @@ export function setupRecognitionDebug(game: HTMLElement) {
     save.disabled = !sheet?.strokes.length || state !== 'ready'
     status.textContent = state === 'error' ? '解析を実行できませんでした。'
       : state === 'pending' ? '解析中…' : shapes.length ? '' : '羊皮紙に図形を描くと、ここに結果が表示されます。'
-    list.replaceChildren(...(view === 'shapes' ? shapeRows() : structure ? structureRows(structure) : []))
+    const rows = view === 'shapes' ? shapeRows()
+      : view === 'evaluation' ? evaluation && shapes.length ? evaluationRows(evaluation) : []
+      : structure ? structureRows(structure) : []
+    list.replaceChildren(...rows)
     redraw()
   }
 
@@ -199,8 +217,71 @@ export function setupRecognitionDebug(game: HTMLElement) {
     return rows
   }
 
+  function evaluationRows(report: MagicEvaluation) {
+    const score = (value: number | null) => value === null ? '—' : value.toFixed(1)
+    const { geometry: g, breakdown } = report
+    const number = (value: number) => value.toFixed(2)
+    function heading(title: string) {
+      const row = document.createElement('li')
+      row.className = 'evaluation-heading'
+      row.textContent = title
+      return row
+    }
+    const summary = rowText('描画精度', `${score(report.accuracy)} / 100 · ランク ${report.rank ?? '—'}`)
+    summary.className = 'evaluation-summary'
+    return [
+      summary,
+      rowText('複雑度', `${score(report.complexity)} / 100`),
+      rowText('認識信頼度', `${score(report.recognitionConfidence)}%`),
+      heading('描画精度の内訳'),
+      rowText('個別評価の平均', score(breakdown.accuracy.meanShapeAccuracy)),
+      rowText('往復による補正', `${score(-breakdown.accuracy.backtrackPenalty || 0)} 点`),
+      ...report.shapes.map((item, i) => {
+        const row = document.createElement('li')
+        const details = document.createElement('details')
+        const summary = document.createElement('summary')
+        const label = document.createElement('span')
+        const grade = document.createElement('strong')
+        label.textContent = `#${i + 1} ${names[item.kind]}`
+        grade.textContent = `${score(item.accuracy)} · ${item.rank}`
+        summary.append(label, grade)
+        details.append(summary)
+        const fields = document.createElement('dl')
+        for (const [metric, value] of Object.entries(item.metrics)) {
+          const weight = item.breakdown.find(detail => detail.metric === metric)?.weight
+          const term = document.createElement('dt')
+          const description = document.createElement('dd')
+          term.textContent = metrics[metric as Metric]
+          description.textContent = `${score(value)} · ${weight === undefined ? '参考' : `配点比 ${Math.round(weight * 100)}%`}`
+          fields.append(term, description)
+        }
+        if (fields.childElementCount) details.append(fields)
+        row.className = 'evaluation-detail'
+        row.append(details)
+        return row
+      }),
+      heading('複雑度の内訳'),
+      rowText('運筆の整合性・重複を除いた線の割合', `${score(breakdown.coherence * 100)}% · ${score(breakdown.novelty * 100)}%`),
+      ...breakdown.complexity.map(item => rowText(complexityNames[item.component], `${score(item.points)} / ${item.max}`)),
+      heading('幾何学的特徴'),
+      rowText('図形・筆画', `${g.shapeCount}図形 · ${g.strokeCount}筆`),
+      rowText('閉領域（近似）・閉図形', `${g.closedRegions}領域 · ${g.closedFigures}図形`),
+      rowText('交点（近似）', String(g.intersections)),
+      rowText('総延長・線密度', `${number(g.normalizedLength)} · ${number(g.density)}（紙基準）`),
+      rowText('回転対称性（近似）', g.rotationSymmetry.map(item => `${item.order}回 ${score(item.score)}`).join(' · ') || '—'),
+      rowText('鏡映対称性（近似）', g.mirrorSymmetry
+        ? `${score(g.mirrorSymmetry.score)} · 軸 ${Math.round(g.mirrorSymmetry.angle * 180 / Math.PI)}°` : '—'),
+      rowText('同心度・配置の規則性', `${score(g.concentricity)}（${g.concentricPairs}組） · ${score(g.placementRegularity)}`),
+      rowText('中心からの距離分布', g.radialDistribution.map(bin => bin.count).join(' / ')),
+      rowText('最大階層', `${g.depth}層（元 ${g.rawDepth}層）`),
+      rowText('占有面積（近似）', `${number(g.occupiedArea)} px²`),
+      rowText('未知図形の割合', `${score(g.unknownRatio * 100)}%`),
+      rowText('重複・往復（近似）', `${score(g.overlapRatio * 100)}% · ${score(g.backtrackRatio * 100)}%`),
+    ]
+  }
+
   function shapeRows() {
-    return shapes.map(shape => {
+    return shapes.map((shape, i) => {
       const row = document.createElement('li')
       const title = document.createElement('strong')
       const badge = document.createElement('span')
@@ -212,20 +293,35 @@ export function setupRecognitionDebug(game: HTMLElement) {
       scores.className = 'analysis-scores'
       const percent = (score: number) => `${Math.round(score * 100)}%`
       const confidence = shape.kind === 'unknown' ? '—' : percent(shape.confidence)
-      const precision = shape.precision === null ? '—' : percent(shape.precision)
-      scores.textContent = `信頼度 ${confidence}　暫定精度 ${precision}`
+      const precision = evaluation?.shapes[i].accuracy
+      scores.textContent = `信頼度 ${confidence}　描画精度 ${precision === undefined ? '—' : precision.toFixed(1)}`
       row.dataset.kind = shape.kind
       row.append(title, scores)
       return row
     })
   }
 
+  function scheduleAnalysis() {
+    const current = revision
+    setTimeout(() => {
+      if (!worker || inFlight || state !== 'pending' || current !== revision) return
+      inFlight = true
+      worker.postMessage({ revision, sheet })
+    }, 0)
+  }
+
   if (worker) worker.onmessage = ({ data }: MessageEvent<{
-    revision: number; shapes: Shape[]; structure: RelationAnalysis; analysisMs: number; relationMs: number
+    revision: number; shapes: Shape[]; structure: RelationAnalysis; evaluation: MagicEvaluation; analysisMs: number; relationMs: number; evaluationMs: number
   }>) => {
-    if (data.revision !== revision) return
+    inFlight = false
+    if (data.revision !== revision) {
+      if (state === 'pending') scheduleAnalysis()
+      return
+    }
     shapes = data.shapes
     structure = data.structure
+    evaluation = data.evaluation
+    evaluationMs = data.evaluationMs
     relationMs = data.relationMs
     analysisMs = data.analysisMs
     state = 'ready'
@@ -252,7 +348,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
   }
   save.addEventListener('click', () => {
     if (!sheet?.strokes.length || state !== 'ready') return
-    const blob = new Blob([JSON.stringify({ schemaVersion: 2, sheet, shapes, structure, analysisMs, relationMs }, null, 2)], { type: 'application/json' })
+    const blob = new Blob([JSON.stringify({ schemaVersion: 3, sheet, shapes, structure, evaluation, analysisMs, relationMs, evaluationMs }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -267,14 +363,10 @@ export function setupRecognitionDebug(game: HTMLElement) {
     sheet = updated
     shapes = []
     structure = undefined
+    evaluation = undefined
     state = !worker ? 'error' : sheet?.strokes.length ? 'pending' : 'ready'
-    if (state === 'pending') {
-      const current = revision
-      // Yield past the ink commit; recognition itself runs off the UI thread.
-      setTimeout(() => {
-        if (current === revision) worker?.postMessage({ revision, sheet })
-      }, 0)
-    }
+    // Yield past the ink commit and keep only the newest pending sheet.
+    if (state === 'pending') scheduleAnalysis()
     render()
   }
 }

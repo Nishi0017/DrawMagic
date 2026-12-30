@@ -30,15 +30,34 @@ export function isClosed(path: readonly Point[], span: number, length: number) {
 
 function analyzeClosed(points: Point[], span: number): Match | undefined {
   const candidates = closedVertices(points, span * s.vertexTolerance)
-  const vertices = candidates.filter(point => {
+  let vertices = candidates.filter(point => {
     const i = points.indexOf(point)
     const step = s.cornerWindow
     return Math.abs(turn(points.at(i - step)!, point, points[(i + step) % points.length])) >= s.cornerAngle
   })
+  const deviation = (corners: Point[]) => rms(points.map(point => Math.min(...corners.map((corner, i) =>
+    segmentDistance(point, corner, corners[(i + 1) % corners.length]))))) / span
+
+  // The diameter split can land next to a corner and divide it into two
+  // short turns. Recover only a clearly convex five- or six-sided outline.
+  if (vertices.length === 6 || vertices.length === 7) {
+    const short = vertices.flatMap((point, i) =>
+      distance(point, vertices[(i + 1) % vertices.length]) < span * s.splitCornerSpan ? [i] : [])
+    if (short.length === 1) {
+      const candidates = [short[0], (short[0] + 1) % vertices.length].map(drop => vertices.filter((_, i) => i !== drop))
+      const recovered = candidates.map(outline => ({ outline, error: deviation(outline) }))
+        .filter(({ outline, error }) => {
+          const angles = outline.map((point, i) => turn(outline.at(i - 1)!, point, outline[(i + 1) % outline.length]))
+          return error <= s.recoveredPolygonError && (angles.every(angle => angle > s.recoveredCornerTurn) ||
+            angles.every(angle => angle < -s.recoveredCornerTurn))
+        })
+        .sort((a, b) => a.error - b.error)[0]
+      if (recovered) vertices = recovered.outline
+    }
+  }
   const sides = vertices.map((point, i) => distance(point, vertices[(i + 1) % vertices.length]))
   const turns = vertices.map((point, i) => turn(vertices.at(i - 1)!, point, vertices[(i + 1) % vertices.length]))
-  const error = rms(points.map(point => Math.min(...vertices.map((vertex, i) =>
-    segmentDistance(point, vertex, vertices[(i + 1) % vertices.length]))))) / span
+  const error = deviation(vertices)
   const crossingCount = intersections(vertices)
   const validCorners = vertices.length >= 3 && Math.min(...sides) >= span * s.minSide && error < s.polygonError
   const center = { x: mean(vertices.map(p => p.x)), y: mean(vertices.map(p => p.y)) }

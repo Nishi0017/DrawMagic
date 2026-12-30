@@ -52,4 +52,8 @@
 
 ## 引き継ぎ欄
 
-初期状態は文書のみ。次の作業はPhase 0。セッションを分ける場合に限り、ここを最新の目的・確定事項・変更対象と対象外・重要ファイル・既知の失敗・残る検証・次の作業で短く置き換える。
+- Phase 2-C まで実装済み。Phase 3 は最新の `main` から始める。魔法生成に渡す単位は元の `Sheet`、`shapes`、`structure`、`evaluation`。解析タブの JSON は `schemaVersion: 3`。
+- `src/recognition/worker.ts` が `recognizeSheet`、`createRelationAnalyzer`、`evaluateMagicCircle` を順に実行する。`shapes[].id` で `structure.hierarchy`、`connections`、`relations`、`order` と `evaluation.shapes[].shapeId` を結び付ける。接続線の二重計上を避けるには `connectorShapeIds` を使う。3層を超えた図形は `rawDepth` と `foldedInto` も参照できる。
+- `src/evaluation/` に個別精度、全体の幾何学量、総合評価がある。精度は認識信頼度と別で、種類別の適合・閉合・運筆を使う。辺の均一性と対称性は参考指標。複雑度は重複を除いた図形・接続などの寄与を飽和させる。設定は `src/evaluation/settings.ts`。従来の `shapes[].precision` は Phase 2-A の暫定値なので、生成には `evaluation.accuracy` と個別評価を優先する。
+- 閉領域・占有面積・対称性・重複は紙の長辺112セルの格子による近似。微小な隙間や密な交点は格子や輪郭の簡略化で結果が変わる。曖昧な接続は成立させず、認識できない紋様は未知のまま運筆を評価する。実機での採点と負荷は未計測。
+- 発動時は既存の `parchment:send` が元の `Sheet` を渡す。表示用ワーカーは編集中の最新版だけを採用するため、Phase 3 では発動した紙と評価結果を結び付ける処理を別途設ける。

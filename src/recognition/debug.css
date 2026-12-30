@@ -115,3 +115,41 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+
+#analysis .evaluation-summary {
+  color: #ffe4aa;
+  font-size: 0.88rem;
+}
+
+#analysis .evaluation-heading {
+  color: #f4d6a2;
+  padding-top: 0.62rem;
+  font-weight: bold;
+}
+
+#analysis .evaluation-detail details {
+  width: 100%;
+}
+
+#analysis .evaluation-detail summary {
+  cursor: pointer;
+}
+
+#analysis .evaluation-detail summary strong {
+  float: right;
+  font-variant-numeric: tabular-nums;
+}
+
+#analysis .evaluation-detail dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.2rem 0.6rem;
+  margin: 0.3rem 0 0.3rem 0.8rem;
+  color: #dfc9b1;
+}
+
+#analysis .evaluation-detail dd {
+  margin: 0;
+  text-align: end;
+}
