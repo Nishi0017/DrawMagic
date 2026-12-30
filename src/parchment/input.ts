@@ -8,7 +8,7 @@ import {
 
 type Gesture =
   | { kind: 'ink'; id: number; stroke: Stroke; painted: number; leftPaper: boolean }
-  | { kind: 'peel'; id: number; origin: number; distance: number }
+  | { kind: 'peel'; id: number; originX: number; originY: number; distance: number; moved: boolean }
 
 export function setupParchment(panel: HTMLElement) {
   const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
@@ -193,11 +193,18 @@ export function setupParchment(panel: HTMLElement) {
     schedulePaint()
   }
 
+  function updatePeel(event: PointerEvent, peel: Extract<Gesture, { kind: 'peel' }>) {
+    const dy = peel.originY - event.clientY
+    peel.distance = Math.max(0, dy)
+    // Once the pointer has started a drag, releasing near the origin cancels it.
+    peel.moved ||= Math.hypot(event.clientX - peel.originX, dy) > 8
+  }
+
   function startPeel(event: PointerEvent) {
     if (gesture || event.button !== 0 || !sheet?.strokes.length) return
     stopReturn()
     grip.setPointerCapture(event.pointerId)
-    gesture = { kind: 'peel', id: event.pointerId, origin: event.clientY, distance: 0 }
+    gesture = { kind: 'peel', id: event.pointerId, originX: event.clientX, originY: event.clientY, distance: 0, moved: false }
     updateControls()
   }
 
@@ -207,7 +214,7 @@ export function setupParchment(panel: HTMLElement) {
       for (const sample of event.getCoalescedEvents?.() ?? []) addSample(sample, gesture)
       addSample(event, gesture)
     } else {
-      gesture.distance = Math.max(0, gesture.origin - event.clientY)
+      updatePeel(event, gesture)
     }
     schedulePaint()
   }
@@ -228,11 +235,13 @@ export function setupParchment(panel: HTMLElement) {
         repaint()
       }
     } else {
-      const distance = cancelled ? active.distance : Math.max(0, active.origin - event.clientY)
-      if (canReleaseSheet(sheet!, distance, paper.clientHeight, cancelled)) {
-        sendPaper(distance)
+      if (!cancelled) updatePeel(event, active)
+      if (!cancelled && !active.moved) {
+        sendPaper(0)
+      } else if (canReleaseSheet(sheet!, active.distance, paper.clientHeight, cancelled)) {
+        sendPaper(active.distance)
       } else {
-        returnPaper(distance)
+        returnPaper(active.distance)
       }
     }
     updateControls()
