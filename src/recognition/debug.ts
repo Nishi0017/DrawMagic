@@ -22,6 +22,19 @@ const complexityNames = {
   forms: '独立図形', regions: '閉領域', intersections: '交点', connections: '接続', layers: '階層', ink: '有効な線量',
 }
 
+const fusionResults = { fusion: '融合', containment: '包含', independent: '独立' }
+const fusionEvidence = {
+  containment: '輪郭による完全包含', 'closed-overlap': '閉じた輪郭の交差と内部の重なり',
+  'wind-through-interior': '波線が閉じた輪郭の内部を通過', coincident: '筆跡の重複',
+  'open-overlap': '開いた筆跡の部分的な重複',
+  'slight-contact': '接触または浅い重なり',
+}
+const independentReasons = {
+  'same-element': '同一属性の重複', 'three-or-more-marks': '3個以上が重なる未対応の構成',
+  'slight-contact': '融合に必要な重なりが不足', 'shared-border-only': '共通外周による囲みのみ',
+  separate: '属性紋が離れている', 'single-mark': '属性紋が1つ',
+}
+
 type View = 'shapes' | 'relations' | 'hierarchy' | 'evaluation' | 'magic'
 
 const names: Record<ShapeKind, string> = {
@@ -334,13 +347,23 @@ export function setupRecognitionDebug(game: HTMLElement) {
         row.dataset.element = spell.element
         rows.push(row, rowText('構成図形', labels(spell.shapeIds)), rowText('外周', labels(spell.borders.map(border => border.shapeId))))
         const { reason } = spell
-        const why = reason.rule === 'element-mark' ? '基本属性紋' : '属性紋のない紙の図形'
-        rows.push(rowText('判定理由', why))
+        if (spell.fusion) {
+          const { sourceElements, primary, secondary, shapeIds, commonBorderIds, result: decision } = spell.fusion
+          rows.push(rowText('融合判定', `${fusionResults[decision]} · ${sourceElements.map(element => elementNames[element]).join('＋')} → ${elementNames[spell.element]}`),
+            rowText('融合対象 ID', shapeIds.join('、')),
+            rowText('共通外周', labels(commonBorderIds)))
+          if (primary && secondary) rows.push(rowText('主属性・副属性', `${elementNames[primary]}・${elementNames[secondary]}`))
+          for (const evidence of spell.fusion.evidence) {
+            rows.push(rowText('融合判定の根拠', `${fusionEvidence[evidence.reason]} · 交点 ${evidence.intersectionCount} · 内部 ${evidence.interior.fractions.map(value => Math.round(value * 100) + '%').join(' / ')}`))
+          }
+        } else {
+          rows.push(rowText('判定理由', reason.rule === 'element-mark' ? '基本属性紋' : '属性紋のない紙の図形'))
+        }
         if (behavior) {
           const effects = behavior.effects.map(effect =>
             `${effect.trigger === 'impact' ? '着弾時' : '配置時'}に${effectNames[effect.kind]}`)
           const aids = behavior.aids.map(aid => aidNames[aid])
-          rows.push(rowText('追加効果', [...effects, ...aids].join('、') || 'なし'))
+          rows.push(rowText(spell.fusion ? '統合された追加効果' : '追加効果', [...effects, ...aids].join('、') || 'なし'))
           const count = behavior.shots.length
           rows.push(rowText('発射数', `${count}発${behavior.omittedShotCount ? ` · 上限 ${behavior.shotLimit}発、${behavior.omittedShotCount}個除外` : ''}`))
           if (count) {
@@ -359,6 +382,11 @@ export function setupRecognitionDebug(game: HTMLElement) {
           preview.append(magicPreview(behavior))
           rows.push(preview)
         }
+      }
+      for (const decision of result.magic.fusionDecisions) {
+        if (!decision.independentReason) continue
+        rows.push(rowText(`独立 · ${decision.sourceElements.map(element => elementNames[element]).join('＋')}`,
+          `${independentReasons[decision.independentReason]} · ${decision.shapeIds.join('、')}`))
       }
       for (const item of result.magic.unusedReasons) {
         const owner = item.markId ? ` · 対象 ${labels([item.markId])}` : ''
@@ -406,7 +434,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
     const lastCast = queue.latestCast
     if (!draft && lastCast?.status !== 'ready') return
     const blob = new Blob([JSON.stringify({
-      schemaVersion: 6, sheet: draft ? sheet : null, ...draft, lastCast,
+      schemaVersion: 7, sheet: draft ? sheet : null, ...draft, lastCast,
     }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')

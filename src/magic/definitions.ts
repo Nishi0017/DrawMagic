@@ -1,6 +1,8 @@
 import type { ShapeKind } from '../recognition/classify.ts'
 
-export type Element = 'fire' | 'water' | 'wind' | 'earth' | 'neutral'
+export type BaseElement = 'fire' | 'water' | 'wind' | 'earth'
+export type FusionElement = keyof typeof fusionMagic
+export type Element = BaseElement | FusionElement | 'neutral'
 export type Form = 'projectile' | 'sphere' | 'beam' | 'barrier' | 'spear' | 'enhancement' | 'ward' |
   'burst' | 'vortex' | 'wave' | 'unknown'
 
@@ -11,9 +13,18 @@ export const elementalMagic = {
   water: { name: '水球', form: 'sphere' },
   wind: { name: '風弾', form: 'projectile' },
   earth: { name: '岩弾', form: 'projectile' },
-} satisfies Record<Exclude<Element, 'neutral'>, Definition>
+} satisfies Record<BaseElement, Definition>
 
-const elementMarks: Partial<Record<ShapeKind, Exclude<Element, 'neutral'>>> = {
+export const fusionMagic = {
+  steam: { name: '蒸気', form: 'projectile', glow: ['#fff8ee'] },
+  lightning: { name: '雷', form: 'projectile', glow: ['#ffe268', '#be85ff'] },
+  lava: { name: '溶岩', form: 'projectile', glow: ['#ff7139'] },
+  ice: { name: '氷', form: 'projectile', glow: ['#8bdefe'] },
+  plant: { name: '植物', form: 'projectile', glow: ['#78d875'] },
+  sand: { name: '砂', form: 'projectile', glow: ['#e8bd57'] },
+} as const satisfies Record<string, Definition & { glow: readonly string[] }>
+
+const elementMarks: Partial<Record<ShapeKind, BaseElement>> = {
   'triangle-up': 'fire', droplet: 'water', wave: 'wind', diamond: 'earth',
 }
 
@@ -38,6 +49,7 @@ export const neutralMagic: Partial<Record<ShapeKind, Definition>> & { unknown: D
 
 export const elementNames: Record<Element, string> = {
   fire: '火', water: '水', wind: '風', earth: '土', neutral: '無属性',
+  steam: '蒸気', lightning: '雷', lava: '溶岩', ice: '氷', plant: '植物', sand: '砂',
 }
 
 export const formNames: Record<Form, string> = {

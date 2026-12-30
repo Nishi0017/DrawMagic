@@ -47,17 +47,17 @@ export function paintPaper(ctx: CanvasRenderingContext2D, { width, height }: Siz
   }
 }
 
-export function paintInk(ctx: CanvasRenderingContext2D, sheet: Sheet, viewport: Size, points: InkPoint[], start: number, finish = true, light: boolean | { tint: string; halo: string } = false) {
+export function paintInk(ctx: CanvasRenderingContext2D, sheet: Sheet, viewport: Size, points: InkPoint[], start: number, finish = true, light: boolean | { tint: string; halo: string; width?: number; blur?: number } = false) {
   const fit = fitSheet(sheet, viewport)
   ctx.save()
   ctx.translate(fit.x, fit.y)
   ctx.scale(fit.scale, fit.scale)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
-  ctx.lineWidth = 2.65
+  ctx.lineWidth = typeof light === 'object' ? light.width ?? 2.65 : 2.65
   ctx.strokeStyle = ctx.fillStyle = typeof light === 'object' ? light.tint : light ? '#fbd6ff' : '#3f204a'
   ctx.shadowColor = typeof light === 'object' ? light.halo : light ? '#bd59fa' : '#a347b386'
-  ctx.shadowBlur = typeof light === 'object' ? 7 : light ? 12 : 4
+  ctx.shadowBlur = typeof light === 'object' ? light.blur ?? 7 : light ? 12 : 4
 
   // Midpoints join consecutive quadratics while the original samples stay intact.
   ctx.beginPath()

@@ -58,6 +58,7 @@ export function resolveBehaviors(
   structure: RelationAnalysis,
   evaluation: MagicEvaluation,
   maxShots: number = s.maxShots,
+  groups: Shape[][] = marks.map(mark => [mark]),
 ) {
   const options = Math.max(1, Math.floor(Number.isFinite(maxShots) ? maxShots : s.maxShots))
   const paperSize = Math.min(sheet.width, sheet.height)
@@ -68,6 +69,8 @@ export function resolveBehaviors(
   const pairs = new Map(structure.relations.map(relation => [pairKey(...relation.ids), relation]))
   const relation = (a: Shape, b: Shape) => pairs.get(pairKey(a.id, b.id))
   const markIds = new Set(marks.map(mark => mark.id))
+  const groupByMark = new Map(groups.flatMap(group => group.map(mark => [mark.id, group] as const)))
+  const ownerOf = (mark: Shape) => groupByMark.get(mark.id)![0].id
   const reasons: Rejection[] = []
   const behavior = new Map<string, MagicBehavior>()
   const owned = new Map<string, Candidate[]>()
@@ -114,7 +117,7 @@ export function resolveBehaviors(
     if (!links.some(item => item.mark === mark && item.via === via)) links.push({ mark, via })
     linkedMotifs.set(motif.id, links)
     const claims = claimedLinks.get(via) ?? new Set<string>()
-    claims.add(pairKey(motif.id, mark.id))
+    claims.add(pairKey(motif.id, ownerOf(mark)))
     claimedLinks.set(via, claims)
   }
   for (const edge of structure.connections.edges) {
@@ -159,15 +162,16 @@ export function resolveBehaviors(
     candidates.sort((a, b) => b.priority - a.priority || a.proximity - b.proximity ||
       (a.via ? shapeById.get(a.via)!.order : -1) - (b.via ? shapeById.get(b.via)!.order : -1))
     const first = candidates[0]
-    const second = candidates.find(item => item.mark !== first.mark)
+    const owner = ownerOf(first.mark)
+    const second = candidates.find(item => ownerOf(item.mark) !== owner)
     if (second && first.priority === second.priority &&
         second.proximity - first.proximity <= s.ambiguousOwnerMargin) {
       reject(shape.id, 'ambiguous-owner')
       return
     }
-    const list = owned.get(first.mark.id) ?? []
+    const list = owned.get(owner) ?? []
     list.push(first)
-    owned.set(first.mark.id, list)
+    owned.set(owner, list)
   }
 
   for (const shape of shapes) {
@@ -209,10 +213,13 @@ export function resolveBehaviors(
     if (shape.kind === 'circle') {
       select(shape, marks.flatMap(mark => {
         const size = span(shape) / span(mark), proximity = distance(mark.center, shape.center) / span(mark)
-        const pair = relation(shape, mark)
-        if (size < s.minShotSize || size > s.maxShotSize || proximity > s.maxShotDistance ||
-            pair?.contains || pair?.contacts.length || pair?.intersections.length || pair?.overlap ||
-            markGap(shape.center, mark) > -span(shape) * 0.4) return []
+        if (size < s.minShotSize || size > s.maxShotSize || proximity > s.maxShotDistance) return []
+        const group = groupByMark.get(mark.id)!
+        if (group.some(member => {
+          const pair = relation(shape, member)
+          return pair?.contains || pair?.contacts.length || pair?.intersections.length || pair?.overlap ||
+            markGap(shape.center, member) > -span(shape) * 0.4
+        })) return []
         const scope = container.get(shape.id)
         if (scope && !(outerMarks.get(scope) ?? []).includes(mark) && scope !== container.get(mark.id)) return []
         return [{ shape, mark, role: 'shot', priority: scope ? 2 : 1, proximity }]
@@ -229,7 +236,16 @@ export function resolveBehaviors(
     }))
   }
 
-  for (const mark of marks) {
+  for (const group of groups) {
+    const [mark] = group
+    const groupSize = group.length === 1 ? span(mark) : Math.max(
+      Math.max(...group.map(member => member.bounds.maxX)) - Math.min(...group.map(member => member.bounds.minX)),
+      Math.max(...group.map(member => member.bounds.maxY)) - Math.min(...group.map(member => member.bounds.minY)),
+    )
+    const center = {
+      x: group.reduce((sum, member) => sum + member.center.x, 0) / group.length,
+      y: group.reduce((sum, member) => sum + member.center.y, 0) / group.length,
+    }
     const candidates = owned.get(mark.id) ?? []
     const list = (role: Role) => candidates.filter(item => item.role === role)
       .sort((a, b) => a.proximity - b.proximity || a.shape.order - b.shape.order)
@@ -282,7 +298,7 @@ export function resolveBehaviors(
     if (barrier) {
       for (const item of [...straight, ...curves, ...satellites]) reject(item.shape.id, 'barrier-priority', mark.id)
     } else {
-      const paths = straight.map(item => ({ item, trajectory: describeTrajectory(mark, item.path!, item.shape.id) }))
+      const paths = straight.map(item => ({ item, trajectory: describeTrajectory(item.mark, item.path!, item.shape.id) }))
       let pair: typeof paths | undefined
       for (let i = 0; i < paths.length - 1 && !pair; i++) {
         for (let j = i + 1; j < paths.length; j++) {
@@ -298,7 +314,8 @@ export function resolveBehaviors(
         const start = a.item.path![0], end = a.item.path!.at(-1)!
         const other = b.item.path!
         const spacing = Math.min(segmentDistance(other[0], start, end), segmentDistance(other.at(-1)!, start, end))
-        return spacing >= span(mark) * s.minParallelSpacing && relation(a.item.shape, b.item.shape)?.overlap !== 'coincident'
+        return spacing >= Math.min(span(a.item.mark), span(b.item.mark)) * s.minParallelSpacing &&
+          relation(a.item.shape, b.item.shape)?.overlap !== 'coincident'
       }
       const selected = pair && addAid('penetration') ? pair : paths.slice(0, 1)
       if (selected.length) {
@@ -312,7 +329,7 @@ export function resolveBehaviors(
       if (curves.length) {
         const [first, ...rest] = curves
         if (addAid('homing')) {
-          homingTrajectory = describeTrajectory(mark, first.path!, first.shape.id)
+          homingTrajectory = describeTrajectory(first.mark, first.path!, first.shape.id)
           trajectory ??= homingTrajectory
           use('curve', first)
           for (const item of rest) reject(item.shape.id, 'trajectory-selected', mark.id)
@@ -325,13 +342,13 @@ export function resolveBehaviors(
           const overflow = satellites.slice(options)
           omittedShotCount = overflow.length
           for (const item of overflow) reject(item.shape.id, 'shot-limit', mark.id)
-          const offsets = kept.map(item => ({ x: item.shape.center.x - mark.center.x, y: item.shape.center.y - mark.center.y }))
-          const extent = Math.max(span(mark), ...offsets.flatMap(p => [Math.abs(p.x), Math.abs(p.y)]))
+          const offsets = kept.map(item => ({ x: item.shape.center.x - center.x, y: item.shape.center.y - center.y }))
+          const extent = Math.max(groupSize, ...offsets.flatMap(p => [Math.abs(p.x), Math.abs(p.y)]))
           shots = kept.map((item, i) => {
             const offset = offsets[i]
             use('shot', item)
             return { shapeId: item.shape.id, offset, position: { x: offset.x / extent, y: offset.y / extent },
-              relativeSize: span(item.shape) / span(mark) }
+              relativeSize: span(item.shape) / span(item.mark) }
           })
         } else for (const item of satellites) reject(item.shape.id, 'aid-limit', mark.id)
       }
