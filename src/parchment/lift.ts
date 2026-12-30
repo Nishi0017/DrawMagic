@@ -9,6 +9,7 @@ export const liftSettings = {
   travelMs: 350,
   holdMs: 150,
   fadeMs: 200,
+  maxMagicWaitMs: 900,
 } as const
 
 interface Pose {

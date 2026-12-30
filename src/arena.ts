@@ -1,23 +1,404 @@
-import {
-  Color, Fog, GridHelper, PerspectiveCamera, Scene, WebGLRenderer,
-} from 'three'
+import * as T from 'three'
+import type { Cast } from './magic/analysis-queue.ts'
+import type { BasicMagic } from './magic/generate.ts'
+import type { Element } from './magic/definitions.ts'
+import { paintInk } from './parchment/paint.ts'
+import { buildField } from './casting/field.ts'
+import { createParticles } from './casting/particles.ts'
+import { createVisuals } from './casting/visuals.ts'
+import { flightPoint, makeFlight, shotOrigin } from './casting/trajectory.ts'
+import { palette, rangeSettings as s } from './casting/settings.ts'
+import type { PaperArrival } from './casting/sync.ts'
+
+interface Animation {
+  age: number
+  duration: number
+  step: (age: number, dt: number) => void
+  cleanup: () => void
+}
 
 export function createArena(canvas: HTMLCanvasElement) {
-  const renderer = new WebGLRenderer({ canvas, antialias: true })
-  const scene = new Scene()
-  scene.background = new Color('#25233a')
-  scene.fog = new Fog('#25233a', 4, 19)
-  scene.add(new GridHelper(36, 36, '#89718e', '#544761'))
+  const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' })
+  const scene = new T.Scene()
+  const camera = new T.PerspectiveCamera(53, 1, 0.08, 65)
+  camera.position.set(s.camera.x, s.camera.y, s.camera.z)
+  camera.lookAt(0, 1.28, -7.4)
+  camera.updateMatrixWorld()
+  const target = new T.Vector3(s.target.x, s.target.y, s.target.z)
+  const targetView = buildField(scene)
+  const particles = createParticles(scene)
+  const art = createVisuals()
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const animations: Animation[] = []
+  let frame = 0, previous = 0, activeShots = 0, activeSigils = 0
+  let targetPulse = 0, targetColor = new T.Color('#fff1dd')
+  let frameMs = 16.7
+  let requestedRatio = 1, renderRatio = 1
+  const lastImpact = new Map<Element, number>()
+  const forward = camera.getWorldDirection(new T.Vector3())
+  const work = new T.Vector3()
 
-  const camera = new PerspectiveCamera(58, 1, 0.1, 45)
-  camera.position.set(0, 1.65, 6)
-  camera.lookAt(0, 0.55, -5)
+  function wake() {
+    if (!frame) {
+      previous = performance.now()
+      frame = requestAnimationFrame(tick)
+    }
+  }
 
-  return (width: number, height: number, pixelRatio: number) => {
-    renderer.setPixelRatio(pixelRatio)
+  function tick(now: number) {
+    const elapsed = Math.max(0, (now - previous) / 1000)
+    const dt = Math.min(0.20, elapsed)
+    frameMs += (Math.min(80, elapsed * 1000) - frameMs) * 0.075
+    previous = now
+    if (frameMs > 31 && renderRatio > requestedRatio * 0.72) {
+      renderRatio = requestedRatio * 0.72
+      renderer.setPixelRatio(renderRatio)
+    }
+    // Walk backwards so completed objects can be removed without moving
+    // an unprocessed object past the current iteration.
+    for (let i = animations.length - 1; i >= 0; i--) {
+      const effect = animations[i]
+      effect.age = Math.min(effect.duration, effect.age + dt)
+      effect.step(effect.age, dt)
+      if (effect.age >= effect.duration) {
+        animations.splice(i, 1)
+        effect.cleanup()
+      }
+    }
+    particles.step(dt)
+    targetPulse = Math.max(0, targetPulse - dt * 2.6)
+    targetView.react(reduced.matches ? targetPulse * 0.45 : targetPulse, targetColor)
+    renderer.render(scene, camera)
+    frame = animations.length || particles.active || targetPulse ? requestAnimationFrame(tick) : 0
+  }
+
+  function animate(duration: number, step: Animation['step'], cleanup: () => void = () => {}) {
+    if (animations.length >= s.effectLimit) {
+      cleanup()
+      return false
+    }
+    animations.push({ age: 0, duration, step, cleanup })
+    wake()
+    return true
+  }
+
+  function emit(point: T.Vector3, element: Element, count: number, spread: number, lift: number,
+    gravity: number, life: number, inward = false) {
+    const factor = reduced.matches ? 0.38 : frameMs > 25 ? 0.46 : 1
+    particles.burst(point, art.looks[element].color, Math.ceil(count * factor), spread, lift, gravity, life, inward)
+  }
+
+  function pulse(point: T.Vector3, element: Element, size: number, duration: number, inward = false, horizontal = false) {
+    const material = art.looks[element].shell.clone()
+    const ring = new T.Mesh(art.ring, material)
+    ring.position.copy(point)
+    ring.quaternion.copy(camera.quaternion)
+    if (horizontal) ring.rotation.x = -Math.PI / 2
+    ring.scale.setScalar(inward ? size : 0.08)
+    scene.add(ring)
+    animate(duration, age => {
+      const t = age / duration
+      ring.scale.setScalar(0.06 + size * (inward ? 1 - t : 1 - (1 - t) ** 2))
+      material.opacity = 0.58 * (1 - t)
+      if (inward) ring.rotateZ(0.09)
+    }, () => {
+      ring.removeFromParent()
+      material.dispose()
+    })
+  }
+
+  function effectsAt(spell: BasicMagic, point: T.Vector3, trigger: 'impact' | 'deployment', size: number, quiet = false) {
+    const effects = spell.behavior?.effects.filter(effect => effect.trigger === trigger).map(effect => effect.kind) ?? []
+    if (!spell.behavior && spell.form === 'burst') effects.push('blast')
+    if (!spell.behavior && spell.form === 'vortex') effects.push('suction')
+    if (effects.includes('blast')) {
+      if (!quiet) pulse(point, spell.element, 0.75 + size * 0.9, 0.42)
+      emit(point, spell.element, quiet ? 4 : 26, 3.0, 0.6, spell.element === 'fire' ? 0.3 : -3, 0.49)
+    }
+    if (effects.includes('suction')) {
+      if (!quiet) pulse(point, spell.element, 1.22, 0.49, true, true)
+      emit(point, spell.element, quiet ? 4 : 28, 2.7, 1.1, 0, 0.46, true)
+    }
+  }
+
+  function impact(spell: BasicMagic, radius: number) {
+    targetPulse = 1
+    targetColor = art.looks[spell.element].color
+    const now = performance.now()
+    if (now - (lastImpact.get(spell.element) ?? -Infinity) < 45) {
+      // A simultaneous volley shares one large flash at the same target.
+      effectsAt(spell, target, 'impact', 0.34, true)
+      return
+    }
+    lastImpact.set(spell.element, now)
+    const impactPoint = target.clone().add(new T.Vector3(0, 0, 0.08))
+    const growth = Math.min(1.3, radius * 5)
+    const material = art.looks[spell.element].shell.clone()
+    const flash = new T.Mesh(spell.element === 'earth' ? art.gem : art.sphere, material)
+    flash.position.copy(impactPoint)
+    flash.scale.setScalar(0.16)
+    scene.add(flash)
+    const flashTime = reduced.matches ? 0.13 : 0.22
+    animate(flashTime, age => {
+      const t = age / flashTime
+      material.opacity = (reduced.matches ? 0.32 : 0.62) * (1 - t) ** 1.5
+      const size = 0.16 + (0.25 + growth * 0.31) * (1 - (1 - t) ** 2)
+      flash.scale.set(size, size * (spell.element === 'wind' ? 0.65 : 1), size * 0.65)
+    }, () => {
+      flash.removeFromParent()
+      material.dispose()
+    })
+    switch (spell.element) {
+      case 'fire':
+        emit(impactPoint, 'fire', 24, 2.65, 1.65, 0.8, 0.42)
+        pulse(impactPoint, 'fire', 0.55 + growth * 0.94, 0.34)
+        break
+      case 'water':
+        emit(impactPoint, 'water', 21, 2.2, 1.15, -7.4, 0.45)
+        pulse(impactPoint, 'water', 0.68 + growth * 0.64, 0.40, false, true)
+        break
+      case 'wind':
+        emit(impactPoint, 'wind', 14, 3.2, 0.18, 0, 0.26)
+        pulse(impactPoint, 'wind', 0.75 + growth * 0.91, 0.38)
+        break
+      case 'earth':
+        emit(impactPoint, 'earth', 18, 2.1, 1.75, -8.2, 0.48)
+        for (let i = 0; i < 4 && frameMs < 26 && !reduced.matches; i++) {
+          const rock = new T.Mesh(art.gem, art.looks.earth.rock)
+          rock.scale.setScalar(0.07 + i * 0.021)
+          const vector = new T.Vector3(Math.cos(i * 1.8) * 2, 2.2 + i * 0.26, Math.sin(i * 1.8) * 1.6)
+          scene.add(rock)
+          animate(0.47, age => {
+            rock.position.copy(impactPoint).addScaledVector(vector, age)
+            rock.position.y = Math.max(0.08, rock.position.y - age * age * 6)
+            rock.rotation.set(age * 8, age * 6 + i, age * 9)
+          }, () => rock.removeFromParent())
+        }
+        break
+      case 'neutral':
+        emit(impactPoint, 'neutral', 18, 2.25, 0.75, -1.5, 0.39)
+        pulse(impactPoint, 'neutral', 0.4 + growth * 0.4, 0.30)
+        break
+    }
+    effectsAt(spell, impactPoint, 'impact', growth)
+  }
+
+  function wall(spell: BasicMagic, center: T.Vector3) {
+    const color = art.looks[spell.element].color
+    const geometry = new T.CircleGeometry(0.92, 6)
+    const material = art.looks[spell.element].shell.clone()
+    material.side = T.DoubleSide
+    const shield = new T.Mesh(geometry, material)
+    shield.position.copy(center).addScaledVector(forward, 0.52)
+    shield.quaternion.copy(camera.quaternion)
+    const edge = new T.Mesh(art.ring, art.looks[spell.element].core)
+    edge.scale.setScalar(0.96)
+    shield.add(edge)
+    scene.add(shield)
+    effectsAt(spell, shield.position, 'deployment', 0.5)
+    const duration = s.barrierSeconds + (spell.behavior?.outer.circleLayers ?? 0) * 0.08
+    emit(shield.position, spell.element, 16, 2.1, 0.35, 0, 0.32)
+    animate(duration, age => {
+      const enter = Math.min(1, age / 0.14)
+      const fade = Math.min(1, (duration - age) / 0.28)
+      shield.scale.setScalar(0.08 + 0.92 * (1 - (1 - enter) ** 2))
+      material.opacity = 0.23 * fade
+      edge.scale.setScalar(0.96 * (0.72 + 0.28 * fade))
+      edge.rotateZ(0.03)
+    }, () => {
+      shield.removeFromParent()
+      material.dispose()
+      geometry.dispose()
+    })
+    targetColor = color
+  }
+
+  function fireShot(spell: BasicMagic, start: T.Vector3, radius: number, laser: boolean) {
+    if (activeShots >= s.concurrentShots) return
+    const behavior = spell.behavior
+    const penetration = behavior?.aids.includes('penetration')
+    const homing = behavior?.aids.includes('homing') ? behavior.homingTrajectory : null
+    const curve = makeFlight(start, target, behavior?.trajectory ?? homing, homing, radius)
+    const outbound = target.clone().sub(curve.getPoint(0.94)).normalize().multiplyScalar(s.penetrationDistance)
+    emit(start, spell.element, laser ? 5 : 6, 1.13, 0.4, -1.6, 0.19)
+    if (laser) {
+      const points = Array.from({ length: 21 }, (_, i) => flightPoint(curve, i / 20, radius))
+      if (penetration) {
+        const behind = target.clone().add(outbound)
+        behind.y = Math.max(s.floorClearance + radius, behind.y)
+        points.push(behind)
+      }
+      const duration = s.laserSeconds + (penetration ? 0.10 : 0)
+      const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, 0.037 + radius * 0.23, 6, false)
+      const material = art.looks[spell.element].shell.clone()
+      material.opacity = 0.95
+      const beam = new T.Mesh(geometry, material)
+      const thread = new T.Line(new T.BufferGeometry().setFromPoints(points), art.looks[spell.element].filaments)
+      beam.add(thread)
+      const marker = penetration ? new T.Mesh(art.gem, art.looks[spell.element].core) : undefined
+      if (marker) {
+        marker.position.copy(target)
+        marker.scale.setScalar(radius * 0.62)
+        beam.add(marker)
+      }
+      scene.add(beam)
+      activeShots++
+      animate(duration, age => {
+        material.opacity = 0.92 * (1 - age / duration) ** 0.65
+        thread.visible = age < duration * 0.73
+        if (marker) {
+          marker.position.copy(target).addScaledVector(outbound, age / duration)
+          marker.position.y = Math.max(s.floorClearance + radius, marker.position.y)
+          marker.scale.setScalar(radius * 0.62 * (1 - age / duration))
+        }
+      }, () => {
+        beam.removeFromParent()
+        geometry.dispose()
+        thread.geometry.dispose()
+        material.dispose()
+        activeShots--
+      })
+      impact(spell, radius)
+      return
+    }
+
+    const { group, parts } = art.projectile(spell.element, activeShots < 12 && frameMs < 26 && !reduced.matches)
+    group.scale.setScalar(radius)
+    group.position.copy(start)
+    scene.add(group)
+    const speed = behavior?.outer.bonuses.includes('speed') ? 0.8 : 1
+    const travel = s.flightSeconds * speed + (behavior?.trajectory?.normalizedLength ?? 0) * 0.025
+    const after = penetration ? 0.22 : 0
+    const tailGeometry = new T.BufferGeometry()
+    const tailPoints = new T.BufferAttribute(new Float32Array(27), 3).setUsage(T.DynamicDrawUsage)
+    tailGeometry.setAttribute('position', tailPoints)
+    const tail = new T.Line(tailGeometry, art.looks[spell.element].filaments)
+    tail.frustumCulled = false
+    scene.add(tail)
+    let hit = false, nextSpark = 0
+    activeShots++
+    animate(travel + after, (age, dt) => {
+      function positionAt(seconds: number, v: T.Vector3) {
+        if (seconds <= travel) return flightPoint(curve, seconds / travel, radius, v)
+        v.copy(target).addScaledVector(outbound, (seconds - travel) / after)
+        v.y = Math.max(s.floorClearance + radius, v.y)
+        return v
+      }
+      positionAt(age, group.position)
+      if (age < travel) {
+        positionAt(Math.min(travel, age + 0.025), work)
+        if (work.distanceToSquared(group.position) > 0.0001) {
+          // Model fronts point down local -Z; rotate without allocating a matrix.
+          work.sub(group.position).normalize()
+          group.quaternion.setFromUnitVectors(modelForward, work)
+        }
+      }
+      parts.rotateZ(dt * (spell.element === 'earth' ? 7.5 : 4.2))
+      if (spell.element === 'fire') parts.scale.setScalar(0.98 + Math.sin(age * 59) * 0.11)
+      if (spell.element === 'water') parts.scale.set(1 + Math.sin(age * 28) * 0.09, 1, 1.14)
+      for (let i = 0; i < tailPoints.count; i++) {
+        positionAt(Math.max(0, age - i * 0.015), work)
+        tailPoints.setXYZ(i, work.x, work.y, work.z)
+      }
+      tailPoints.needsUpdate = true
+      if (age >= nextSpark) {
+        nextSpark = age + (frameMs > 25 ? 0.115 : 0.046)
+        emit(group.position, spell.element, 2, 0.37, spell.element === 'fire' ? 0.44 : 0.03, -0.75, 0.21)
+      }
+      if (!hit && age >= travel) {
+        hit = true
+        impact(spell, radius)
+      }
+    }, () => {
+      group.removeFromParent()
+      tail.removeFromParent()
+      tailGeometry.dispose()
+      activeShots--
+    })
+  }
+  const modelForward = new T.Vector3(0, 0, -1)
+
+  function makeSigil(cast: Cast, arrival: PaperArrival, center: T.Vector3, width: number, element: Element) {
+    if (activeSigils >= s.sigilLimit) return
+    const ink = document.createElement('canvas')
+    ink.width = Math.round(Math.min(512, 512 * arrival.aspect))
+    ink.height = Math.max(1, Math.round(ink.width / arrival.aspect))
+    const ctx = ink.getContext('2d')!
+    const size = { width: ink.width, height: ink.height }
+    for (const stroke of cast.sheet.strokes) paintInk(ctx, cast.sheet, size, stroke.points, 0, true, true)
+    const texture = new T.CanvasTexture(ink)
+    texture.colorSpace = T.SRGBColorSpace
+    const material = new T.MeshBasicMaterial({
+      map: texture, color: palette[element].hue, opacity: 0.95, transparent: true, depthWrite: false, toneMapped: false,
+      blending: T.AdditiveBlending,
+    })
+    const geometry = new T.PlaneGeometry(width, width / arrival.aspect)
+    const sigil = new T.Mesh(geometry, material)
+    sigil.position.copy(center)
+    sigil.quaternion.copy(camera.quaternion)
+    scene.add(sigil)
+    activeSigils++
+    animate(s.sigilSeconds, age => {
+      material.opacity = Math.min(1, 0.36 + age * 7, (s.sigilSeconds - age) * 3.1)
+      sigil.scale.setScalar(1 + age * 0.19)
+    }, () => {
+      sigil.removeFromParent()
+      geometry.dispose()
+      texture.dispose()
+      material.dispose()
+      activeSigils--
+    })
+  }
+
+  function cast(cast: Cast, arrival: PaperArrival) {
+    const spells = cast.analysis?.magic.spells ?? []
+    if (!spells.length) return
+    const width = Math.max(0.48, Math.min(1.38, arrival.width * camera.aspect * 4.7 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))))
+    const offset = new T.Vector3(arrival.x * 2 - 1, 1 - arrival.y * 2, 0.32).unproject(camera)
+      .sub(camera.position).normalize()
+    const center = camera.position.clone().addScaledVector(offset, 2.35 / Math.max(0.2, forward.dot(offset)))
+    const first = spells[0].element
+    arrival.color = palette[first].hue
+    makeSigil(cast, arrival, center, width, first)
+    // Start the handoff with a short paper-sized flash and a shower of ink light.
+    for (let i = 0; i < 5; i++) {
+      work.copy(center).add(new T.Vector3((i - 2) * width * 0.19, ((i % 2) - 0.5) * width / arrival.aspect * 0.6, 0.04))
+      emit(work, first, 5, 0.72, 0.63, -1.8, 0.41)
+    }
+    pulse(center, first, width * 0.39, 0.28)
+    animate(s.sigilWindup, age => {
+      if (age < s.sigilWindup) return
+      for (const spell of spells.slice(0, s.concurrentShots)) {
+        const behavior = spell.behavior
+        const mark = cast.analysis?.shapes.find(shape => shape.id === spell.reason.markId)
+        const origin = center.clone()
+        if (mark && spells.length > 1) {
+          origin.x += (mark.center.x / cast.sheet.width - 0.5) * width
+          origin.y -= (mark.center.y / cast.sheet.height - 0.5) * width / arrival.aspect
+        }
+        if (behavior?.delivery === 'barrier' || spell.form === 'barrier' || spell.form === 'ward') {
+          wall(spell, origin)
+          continue
+        }
+        const laser = behavior?.delivery === 'laser' || spell.form === 'beam'
+        const shots = behavior?.shots ?? [{ position: { x: 0, y: 0 }, relativeSize: null }]
+        for (const shot of shots.slice(0, s.shotLimit)) {
+          const ringScale = 1 + (behavior?.outer.circleLayers ?? 0) * 0.17
+          const radius = Math.min(0.29, (shot.relativeSize === null ? 0.19 : 0.105 + shot.relativeSize * 0.29) * ringScale)
+          fireShot(spell, shotOrigin(origin, shot.position, width, radius), radius, laser)
+        }
+      }
+    })
+  }
+
+  function resize(width: number, height: number, pixelRatio: number) {
+    requestedRatio = Math.min(pixelRatio, 1.45)
+    renderRatio = frameMs > 31 ? requestedRatio * 0.72 : requestedRatio
+    if (renderer.getPixelRatio() !== renderRatio) renderer.setPixelRatio(renderRatio)
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
   }
+  return { resize, cast }
 }

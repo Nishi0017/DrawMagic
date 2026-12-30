@@ -1,3 +1,4 @@
+import type { PaperArrival } from '../casting/sync.ts'
 import { canvasSize } from '../canvas-size.ts'
 import { flightPose, flightTiming, liftSettings, paintLift, peelPose } from './lift.ts'
 import { makeGrain, paintInk, paintPaper } from './paint.ts'
@@ -134,8 +135,30 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     stopReturn()
     paintLift(overlay, source, initial)
     const start = performance.now()
+    let arrival: PaperArrival | undefined
+    let waited = 0
+    let previous = start
     function animate(now: number) {
-      const elapsed = Math.max(0, now - start)
+      if (arrival?.waiting && waited < liftSettings.maxMagicWaitMs) {
+        waited += Math.min(liftSettings.maxMagicWaitMs - waited, now - previous)
+      }
+      previous = now
+      const elapsed = Math.max(0, now - start - waited)
+      if (!arrival && elapsed >= travel) {
+        paintLift(overlay, source, flightPose(initial, boundary, target, size.width, travel, reduced), litInk)
+        const rect = overlay.getBoundingClientRect()
+        const view = arena.getBoundingClientRect()
+        arrival = {
+          sheet: sentSheet,
+          x: (rect.x + rect.width / 2 - view.x) / view.width,
+          y: (rect.y + rect.height / 2 - view.y) / view.height,
+          width: rect.width / view.width,
+          aspect: size.width / size.height,
+          waiting: false,
+        }
+        panel.dispatchEvent(new CustomEvent('parchment:arrive', { bubbles: true, detail: arrival }))
+      }
+      if (arrival?.color) overlay.style.setProperty('--flight-light', arrival.color)
       if (elapsed >= travel + hold + fade) {
         overlay.remove()
         return
