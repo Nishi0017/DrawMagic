@@ -6,6 +6,7 @@ import type { RelationAnalysis } from '../relations/analyze.ts'
 import type { Point } from './geometry.ts'
 import { createAnalysisQueue } from '../magic/analysis-queue.ts'
 import { elementNames, formNames } from '../magic/definitions.ts'
+import { aidNames, bonusNames, deliveryNames, effectNames, magicPreview, rejectionNames, routeNames } from '../magic/preview.ts'
 import type { AnalysisResult } from './protocol.ts'
 import type { MagicEvaluation } from '../evaluation/evaluate.ts'
 import type { Metric } from '../evaluation/shape-quality.ts'
@@ -323,7 +324,9 @@ export function setupRecognitionDebug(game: HTMLElement) {
       const labelById = new Map(result.shapes.map(shape => [shape.id, `#${shape.order + 1} ${names[shape.kind]}`]))
       const labels = (ids: string[]) => ids.map(id => labelById.get(id) ?? id).join('、') || 'なし'
       for (const spell of result.magic.spells) {
-        const row = rowText(spell.name, `${elementNames[spell.element]} · ${formNames[spell.form]}`)
+        const behavior = spell.behavior
+        const form = behavior ? deliveryNames[behavior.delivery] : formNames[spell.form]
+        const row = rowText(spell.name, `${elementNames[spell.element]} · ${form}`)
         row.className = 'evaluation-summary'
         row.dataset.element = spell.element
         rows.push(row, rowText('構成図形', labels(spell.shapeIds)), rowText('外周', labels(spell.borders.map(border => border.shapeId))))
@@ -332,6 +335,33 @@ export function setupRecognitionDebug(game: HTMLElement) {
           : reason.ambiguousBars?.length ? '横線の候補が複数あるため三角形の属性を維持'
           : reason.rule === 'triangle' ? '三角形の向き' : '属性紋のない紙の図形'
         rows.push(rowText('判定理由', why))
+        if (behavior) {
+          const effects = behavior.effects.map(effect =>
+            `${effect.trigger === 'impact' ? '着弾時' : '配置時'}に${effectNames[effect.kind]}`)
+          const aids = behavior.aids.map(aid => aidNames[aid])
+          rows.push(rowText('追加効果', [...effects, ...aids].join('、') || 'なし'))
+          const count = behavior.shots.length
+          rows.push(rowText('発射数', `${count}発${behavior.omittedShotCount ? ` · 上限 ${behavior.shotLimit}発、${behavior.omittedShotCount}個除外` : ''}`))
+          if (count) {
+            const positions = behavior.shots.map(shot => `(${shot.position.x.toFixed(2)}, ${shot.position.y.toFixed(2)})`)
+            rows.push(rowText('発射位置 x, y', positions.join('、')))
+          }
+          if (behavior.trajectory) {
+            const { trajectory } = behavior
+            rows.push(rowText('軌道方向', `${trajectory.routes.map(route => routeNames[route]).join('＋')} · ${Math.round(trajectory.angle * 180 / Math.PI)}°`))
+          }
+          const bonuses = behavior.outer.bonuses.map(bonus => bonusNames[bonus])
+          rows.push(rowText('外周補正', [behavior.outer.circleLayers ? `円 ${behavior.outer.circleLayers}重` : '',
+            ...bonuses, behavior.outer.greatMagicCandidate ? '大魔法候補' : ''].filter(Boolean).join(' · ') || 'なし'))
+          const preview = document.createElement('li')
+          preview.className = 'magic-behavior-preview'
+          preview.append(magicPreview(behavior))
+          rows.push(preview)
+        }
+      }
+      for (const item of result.magic.unusedReasons) {
+        const owner = item.markId ? ` · 対象 ${labels([item.markId])}` : ''
+        rows.push(rowText(labels([item.shapeId]), rejectionNames[item.reason] + owner))
       }
       rows.push(rowText('未使用の図形', labels(result.magic.unusedShapeIds)),
         rowText('未使用の筆画', result.magic.unusedStrokeIds.map(String).join('、') || 'なし'))
@@ -371,7 +401,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
     const lastCast = queue.latestCast
     if (!draft && lastCast?.status !== 'ready') return
     const blob = new Blob([JSON.stringify({
-      schemaVersion: 4, sheet: draft ? sheet : null, ...draft, lastCast,
+      schemaVersion: 5, sheet: draft ? sheet : null, ...draft, lastCast,
     }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')

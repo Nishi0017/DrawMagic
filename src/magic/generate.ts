@@ -3,6 +3,7 @@ import type { Sheet } from '../parchment/sheet.ts'
 import { distance, mix, segmentDistance, type Point } from '../recognition/geometry.ts'
 import type { Shape } from '../recognition/recognize.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
+import { resolveBehaviors, type MagicBehavior, type Rejection } from './behavior.ts'
 import { elementalMagic, neutralMagic, type Element, type Form } from './definitions.ts'
 
 export const elementMarkSettings = {
@@ -35,7 +36,8 @@ export interface BasicMagic {
   form: Form
   shapeIds: string[]
   usedStrokeIds: number[]
-  borders: { shapeId: string; strokeIds: number[]; role: 'reinforcement' }[]
+  borders: { shapeId: string; strokeIds: number[]; role: 'reinforcement' | 'speed' | 'barrier' }[]
+  behavior?: MagicBehavior
   accuracy: number | null
   complexity: number
   reason: MagicReason
@@ -85,21 +87,13 @@ function findCrossing(sides: NonNullable<Triangle>, line: Shape, sheet: Sheet, p
   return { shapeId: line.id, crossings: [first, last], endpointAllowance: allowance, missingLength: missingLeft + missingRight }
 }
 
-export function generateMagic(sheet: Sheet, shapes: Shape[], structure: RelationAnalysis, evaluation: MagicEvaluation) {
+export function generateMagic(sheet: Sheet, shapes: Shape[], structure: RelationAnalysis, evaluation: MagicEvaluation, limits: { maxShots?: number } = {}) {
   const shapeById = new Map(shapes.map(shape => [shape.id, shape]))
   const strokes = new Map(sheet.strokes.map(stroke => [stroke.id, stroke]))
   const connectors = new Set(structure.connections.connectorShapeIds)
   const triangles = shapes.filter(isTriangle)
   const bars = new Map<string, Crossbar[]>()
   const owners = new Map<string, number>()
-  const outer = new Map<string, Set<string>>()
-  for (const relation of structure.relations) {
-    if (!relation.contains || shapeById.get(relation.contains)?.kind !== 'circle') continue
-    const child = relation.ids.find(id => id !== relation.contains)!
-    const parents = outer.get(child) ?? new Set<string>()
-    parents.add(relation.contains)
-    outer.set(child, parents)
-  }
   const lines = shapes.filter(shape => shape.kind === 'line' && !connectors.has(shape.id))
   for (const triangle of triangles) {
     const sides = triangleSides(triangle)
@@ -118,6 +112,8 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
     bars.set(triangle.id, possible)
   }
 
+  const reservedBars = new Set([...bars.values()].flatMap(items => items.map(bar => bar.shapeId)))
+  const resolved = resolveBehaviors(sheet, shapes, triangles, structure, evaluation, reservedBars, limits.maxShots)
   const used = new Set<string>()
   const borderIds = new Set<string>()
   const accuracy = new Map(evaluation.shapes.map(score => [score.shapeId, score.accuracy]))
@@ -125,11 +121,16 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
 
   function add(mark: Shape, element: Element, definition: { name: string; form: Form }, reason: MagicReason) {
     const crossbar = reason.crossbar?.shapeId
-    const enclosing = element === 'neutral' ? [] : [...(outer.get(mark.id) ?? [])]
-    const borders = enclosing.map(id => shapeById.get(id)!).sort((a, b) => a.order - b.order)
-      .map(shape => ({ shapeId: shape.id, strokeIds: shape.strokeIds, role: 'reinforcement' as const }))
+    const behavior = resolved.behavior.get(mark.id)
+    const borders = (behavior?.outer.shapeIds ?? []).map(id => {
+      const shape = shapeById.get(id)!
+      const role = shape.kind === 'ellipse' ? 'speed' as const
+        : shape.kind === 'quadrilateral' ? 'barrier' as const : 'reinforcement' as const
+      return { shapeId: shape.id, strokeIds: shape.strokeIds, role }
+    })
     for (const border of borders) borderIds.add(border.shapeId)
-    const shapeIds = [mark.id, ...(crossbar ? [crossbar] : []), ...borders.map(border => border.shapeId)]
+    const shapeIds = [...new Set([mark.id, ...(crossbar ? [crossbar] : []),
+      ...(behavior?.applications.flatMap(item => item.shapeIds) ?? [])])]
     for (const id of shapeIds) used.add(id)
     const usedIds = new Set(shapeIds.flatMap(id => shapeById.get(id)!.strokeIds))
     const scores = shapeIds.flatMap(id => {
@@ -140,6 +141,7 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
       id: `magic-${mark.id}`, ...definition, element, shapeIds,
       usedStrokeIds: sheet.strokes.filter(stroke => usedIds.has(stroke.id)).map(stroke => stroke.id),
       borders,
+      behavior,
       accuracy: scores.length ? Math.round(scores.reduce((sum, x) => sum + x, 0) / scores.length * 10) / 10 : evaluation.accuracy,
       complexity: evaluation.complexity,
       reason,
@@ -164,11 +166,18 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
     }
   }
   const usedStrokes = new Set(shapes.filter(shape => used.has(shape.id)).flatMap(shape => shape.strokeIds))
+  const unusedShapeIds = shapes.filter(shape => !used.has(shape.id)).map(shape => shape.id)
+  const rejected = new Set(resolved.reasons.map(item => item.shapeId))
+  const unusedReasons: Rejection[] = [
+    ...resolved.reasons.filter(item => !used.has(item.shapeId)),
+    ...unusedShapeIds.filter(id => !rejected.has(id)).map(shapeId => ({ shapeId, reason: 'no-applicable-role' as const })),
+  ]
   return {
     spells,
+    unusedReasons,
     borderShapeIds: [...borderIds],
     usedStrokeIds: sheet.strokes.filter(stroke => usedStrokes.has(stroke.id)).map(stroke => stroke.id),
-    unusedShapeIds: shapes.filter(shape => !used.has(shape.id)).map(shape => shape.id),
+    unusedShapeIds,
     unusedStrokeIds: sheet.strokes.filter(stroke => !usedStrokes.has(stroke.id)).map(stroke => stroke.id),
     accuracy: evaluation.accuracy,
     complexity: evaluation.complexity,
