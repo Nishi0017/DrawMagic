@@ -1,3 +1,4 @@
+import { setupElementGlow } from '../parchment/element-glow.ts'
 import { canvasSize } from '../canvas-size.ts'
 import { fitSheet, type Sheet } from '../parchment/sheet.ts'
 import type { Shape } from './recognize.ts'
@@ -26,7 +27,7 @@ type View = 'shapes' | 'relations' | 'hierarchy' | 'evaluation' | 'magic'
 const names: Record<ShapeKind, string> = {
   dot: '点', line: '直線', circle: '円', ellipse: '楕円',
   'triangle-up': '上向き三角形', 'triangle-down': '下向き三角形',
-  quadrilateral: '四角形', diamond: 'ひし形', pentagon: '五角形', hexagon: '六角形',
+  droplet: '水滴形', quadrilateral: '四角形', diamond: 'ひし形', pentagon: '五角形', hexagon: '六角形',
   star: '星形', wave: '波線', spiral: '渦巻き', lightning: '稲妻形', unknown: '未知図形',
 }
 const colors = ['#5723b2', '#006479', '#a02b43', '#43621d', '#7a4204', '#1351a4']
@@ -44,6 +45,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
   const save = area.querySelector<HTMLButtonElement>('#analysis-export')!
   const overlay = game.querySelector<HTMLCanvasElement>('#analysis-overlay')!
   const ctx = overlay.getContext('2d')!
+  const updateGlow = setupElementGlow(game.querySelector<HTMLElement>('.paper-bed')!)
   let worker: Worker | undefined
   try {
     worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
@@ -61,6 +63,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
       shapes = queue.draft?.shapes ?? []
       structure = queue.draft?.structure
       evaluation = queue.draft?.evaluation
+      updateGlow(queue.state === 'error' ? undefined : sheet, queue.draft)
       render()
     },
     (cast, sourceSheet) => game.dispatchEvent(new CustomEvent('magic:cast', { bubbles: true, detail: { ...cast, sourceSheet } })),
@@ -331,9 +334,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
         row.dataset.element = spell.element
         rows.push(row, rowText('構成図形', labels(spell.shapeIds)), rowText('外周', labels(spell.borders.map(border => border.shapeId))))
         const { reason } = spell
-        const why = reason.rule === 'crossed-triangle' ? '左右の辺を横切る横線'
-          : reason.ambiguousBars?.length ? '横線の候補が複数あるため三角形の属性を維持'
-          : reason.rule === 'triangle' ? '三角形の向き' : '属性紋のない紙の図形'
+        const why = reason.rule === 'element-mark' ? '基本属性紋' : '属性紋のない紙の図形'
         rows.push(rowText('判定理由', why))
         if (behavior) {
           const effects = behavior.effects.map(effect =>
@@ -382,7 +383,11 @@ export function setupRecognitionDebug(game: HTMLElement) {
       queue.fail()
     }
   } else queue.fail()
-  game.addEventListener('parchment:send', event => queue.release((event as CustomEvent<Sheet>).detail))
+  game.addEventListener('parchment:send', event => {
+    sheet = undefined
+    updateGlow(undefined, undefined, false)
+    queue.release((event as CustomEvent<Sheet>).detail)
+  })
   toggle.addEventListener('click', () => {
     area.hidden = !area.hidden
     overlay.hidden = area.hidden
@@ -401,7 +406,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
     const lastCast = queue.latestCast
     if (!draft && lastCast?.status !== 'ready') return
     const blob = new Blob([JSON.stringify({
-      schemaVersion: 5, sheet: draft ? sheet : null, ...draft, lastCast,
+      schemaVersion: 6, sheet: draft ? sheet : null, ...draft, lastCast,
     }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')

@@ -130,7 +130,8 @@ export function recognizeSheet(sheet: Sheet): Shape[] {
   strokes.forEach((stroke, index) => {
     if (grouped.has(index)) return
     const { closed } = candidates[index]
-    add([index], classify(stroke.points, scale, closed), closed ? stroke.points : undefined)
+    const result = classify(stroke.points, scale, closed)
+    add([index], result, closed || ['triangle-up', 'diamond', 'droplet'].includes(result.kind) ? stroke.points : undefined)
   })
   return shapes.sort((a, b) => a.order - b.order).map((shape, order) => ({ ...shape, order }))
 }

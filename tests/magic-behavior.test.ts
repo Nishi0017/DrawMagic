@@ -5,7 +5,7 @@ import { generateMagic } from '../src/magic/generate.ts'
 import { distance, type Point } from '../src/recognition/geometry.ts'
 import { recognizeSheet } from '../src/recognition/recognize.ts'
 import { createRelationAnalyzer } from '../src/relations/analyze.ts'
-import { edges, makeSheet, point as p, ring, single } from './evaluation-fixtures.ts'
+import { edges, makeSheet, point as p, ring, single, droplet, wave } from './evaluation-fixtures.ts'
 
 const triangle = [p(165, 70), p(215, 157), p(115, 157)]
 const mark = single(edges(triangle))
@@ -28,25 +28,13 @@ function star(x: number, y: number, r: number) {
   })))
 }
 
-test('the four elemental marks keep their basic projectile, and the attribute bar stays reserved', () => {
-  const down = mark.map(({ x, y }) => p(x, 232 - y))
+test('a former crossbar stays unused alongside a real extension', () => {
   const bar = [p(111, 131), p(219, 131)]
-  const cases = [
-    [[mark], 'fire'], [[down], 'water'], [[mark, bar], 'wind'], [[down, bar], 'earth'],
-  ] as const
-  for (const [paths, element] of cases) {
-    const magic = generate([...paths])
-    const [spell] = magic.spells
-    assert.equal(spell.element, element)
-    assert.equal(spell.behavior?.delivery, 'projectile')
-    assert.equal(spell.behavior?.shots.length, 1)
-    assert.equal(spell.behavior?.trajectory, null)
-  }
   const combined = generate([mark, bar, low])
-  assert.equal(combined.spells[0].element, 'wind')
+  assert.equal(combined.spells[0].element, 'fire')
   assert.equal(combined.spells[0].behavior?.delivery, 'laser')
   assert.equal(combined.spells[0].behavior?.trajectory?.sourceShapeId, 'shape-2')
-  assert.deepEqual(combined.usedStrokeIds, [0, 1, 2])
+  assert.deepEqual(combined.usedStrokeIds, [0, 2])
 })
 
 test('maps vertical, horizontal and diagonal routes independently of the pen direction', () => {
@@ -186,4 +174,44 @@ test('adds absorption from an open spiral connected tip-to-tip alongside laser a
     assert.deepEqual(result.usedStrokeIds, [0, 1, 2, 3, 4, 5])
   }
   assert.deepEqual(generate([mark, spiral]).spells[0].behavior?.effects, [])
+})
+
+test('all four marks support rings, barriers, trajectories, salvos and linked effects', () => {
+  const earth = single(edges([p(165, 68), p(219, 115), p(165, 164), p(111, 115)]))
+  const cases = [
+    { element: 'fire', ink: mark, anchors: [p(151, 157), p(179, 157)] },
+    { element: 'water', ink: droplet(165, 113, 118, 99), anchors: [p(151, 160), p(179, 160)] },
+    { element: 'wind', ink: wave(115, 114, 100, 15), anchors: [p(140, 129), p(190, 99)] },
+    { element: 'earth', ink: earth, anchors: [p(151, 151), p(179, 151)] },
+  ] as const
+  const box = single(edges([p(99, 52), p(232, 52), p(232, 179), p(99, 179)]))
+  const outer = ring(165, 116, 72)
+  const targetStar = star(73, 239, 24)
+  const spiral = Array.from({ length: 126 }, (_, i) => {
+    const angle = Math.PI + (i - 125) * .094, radius = 4 + i * .52
+    return p(300 + Math.cos(angle) * radius, 282 + Math.sin(angle) * radius)
+  })
+  for (const { element, ink, anchors: [a, b] } of cases) {
+    function result(...paths: Point[][]) {
+      const magic = generate([ink, ...paths])
+      assert.deepEqual(magic.spells.map(spell => spell.element), [element])
+      return magic.spells[0].behavior!
+    }
+    const straight = [a, p(a.x, 230)], parallel = [b, p(b.x, 230)]
+    const curve = Array.from({ length: 33 }, (_, i) => {
+      const t = i / 32
+      return p(b.x + t * 112, b.y + 115 * t * t)
+    })
+    assert.equal(result().delivery, 'projectile')
+    assert.equal(result(outer).outer.circleLayers, 1)
+    assert.equal(result(box).delivery, 'barrier')
+    const laser = result([...straight].reverse())
+    assert.equal(laser.delivery, 'laser')
+    assert.deepEqual(laser.trajectory?.routes, ['down'])
+    assert.deepEqual(result(curve).aids, ['homing'])
+    assert.deepEqual(result(straight, parallel).aids, ['penetration'])
+    assert.equal(result(ring(100, 201, 10), ring(217, 201, 11)).shots.length, 2)
+    assert.equal(result(targetStar, [a, p(73, 215)]).effects[0]?.kind, 'blast')
+    assert.equal(result(spiral, [b, spiral.at(-1)!]).effects[0]?.kind, 'suction')
+  }
 })

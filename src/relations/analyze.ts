@@ -135,10 +135,10 @@ function findConnections(elements: Element[], neighbors: Map<string, Element[]>,
   const used = new Set<string>()
   const edges = new Map<string, Edge>()
   for (const { shape, trace } of elements) {
-    if (trace.closed || !trace.simple || !trace.segments.length) continue
+    if (trace.closed || shape.kind === 'wave' || !trace.simple || !trace.segments.length) continue
     const start = trace.points[0], end = trace.points.at(-1)!
     if (trace.length > distance(start, end) * s.maxConnectorTravel) continue
-    const candidates = (neighbors.get(shape.id) ?? []).filter(item => item.trace.closed || item.shape.kind === 'dot')
+    const candidates = (neighbors.get(shape.id) ?? []).filter(item => item.trace.closed || item.shape.kind === 'dot' || item.shape.kind === 'wave')
     const limit = (target: Trace) => Math.min(paperTolerance, (target.scale || trace.scale) * s.shapeTolerance) * s.endpointReach
     function attachment(point: Point) {
       const ranked = candidates.map(candidate => ({ candidate, gap: pointGap(point, candidate.trace) }))

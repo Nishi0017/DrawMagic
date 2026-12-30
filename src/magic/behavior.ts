@@ -3,13 +3,14 @@ import type { Sheet } from '../parchment/sheet.ts'
 import { distance, segmentDistance, type Point } from '../recognition/geometry.ts'
 import type { Shape } from '../recognition/recognize.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
+import { signedGap, tracePath } from '../relations/contours.ts'
 import { behaviorSettings as s } from './behavior-settings.ts'
-import { anchorAllowance, describeTrajectory, rayPath, span, triangleGap, type Trajectory } from './trajectory.ts'
+import { anchorAllowance, describeTrajectory, rayPath, span, type Trajectory } from './trajectory.ts'
 
 type Role = 'ring' | 'speed' | 'barrier' | 'blast' | 'suction' | 'straight' | 'curve' | 'shot'
 type Reason = 'ambiguous-owner' | 'barrier-priority' | 'parallel-selected' | 'trajectory-selected' |
   'same-ring' | 'nonconcentric-ring' | 'ring-limit' | 'shot-limit' | 'same-role' | 'connector-reserved' |
-  'crossbar-reserved' | 'no-applicable-role' | 'aid-limit'
+  'no-applicable-role' | 'aid-limit'
 
 export interface Rejection { shapeId: string; markId?: string; reason: Reason }
 
@@ -56,7 +57,6 @@ export function resolveBehaviors(
   marks: Shape[],
   structure: RelationAnalysis,
   evaluation: MagicEvaluation,
-  reservedBars: Set<string>,
   maxShots: number = s.maxShots,
 ) {
   const options = Math.max(1, Math.floor(Number.isFinite(maxShots) ? maxShots : s.maxShots))
@@ -85,6 +85,11 @@ export function resolveBehaviors(
     }
     return path
   }
+
+  const contours = new Map(marks.map(mark => [mark.id, tracePath(
+    mark.outline ?? pathOf(mark), Boolean(mark.outline), anchorAllowance(mark, paperSize),
+  )]))
+  const markGap = (point: Point, mark: Shape) => signedGap(point, contours.get(mark.id)!)
 
   function reject(shapeId: string, reason: Reason, markId?: string) {
     reasons.push({ shapeId, reason, markId })
@@ -119,20 +124,20 @@ export function resolveBehaviors(
     if (mark && motif) for (const line of edge.lines) link(motif, mark, line.shapeId)
   }
 
-  // The general connection graph targets closed contours. For an open spiral,
+  // The connection graph does not target spirals. For an open spiral,
   // accept a tip-to-tip link only when its own endpoint is near the line tip.
   const openMotifs = shapes.filter(shape => shape.kind === 'spiral')
   const rays = new Map<string, { mark: Shape; path: NonNullable<ReturnType<typeof rayPath>> }[]>()
   for (const shape of shapes) {
-    if (reservedBars.has(shape.id) || connectors.has(shape.id) || shape.outline ||
-        !['line', 'wave', 'unknown'].includes(shape.kind)) continue
+    if (markIds.has(shape.id) || connectors.has(shape.id) || shape.outline ||
+        !['line', 'unknown'].includes(shape.kind)) continue
     const path = pathOf(shape)
     const anchors = marks.flatMap(mark => {
       const box = mark.bounds, other = shape.bounds, pad = anchorAllowance(mark, paperSize)
       if (other.maxX < box.minX - pad || other.minX > box.maxX + pad ||
           other.maxY < box.minY - pad || other.minY > box.maxY + pad) return []
       if ((relation(mark, shape)?.intersections.length ?? 0) > 1) return []
-      const trajectory = rayPath(mark, path, paperSize)
+      const trajectory = rayPath(mark, path, paperSize, point => markGap(point, mark))
       return trajectory ? [{ mark, path: trajectory }] : []
     })
     rays.set(shape.id, anchors)
@@ -140,8 +145,8 @@ export function resolveBehaviors(
       const tip = ray.path.at(-1)!
       for (const motif of openMotifs) {
         const ink = pathOf(motif)
-        if (ink.length < 2 || Math.abs(triangleGap(ink[0], mark)) < anchorAllowance(mark, paperSize) ||
-            Math.abs(triangleGap(ink.at(-1)!, mark)) < anchorAllowance(mark, paperSize)) continue
+        if (ink.length < 2 || Math.abs(markGap(ink[0], mark)) < anchorAllowance(mark, paperSize) ||
+            Math.abs(markGap(ink.at(-1)!, mark)) < anchorAllowance(mark, paperSize)) continue
         const allowance = Math.min(anchorAllowance(mark, paperSize), span(motif) * s.maxAnchorGap)
         if (Math.min(distance(tip, ink[0]), distance(tip, ink.at(-1)!)) <= allowance) link(motif, mark, shape.id)
       }
@@ -167,10 +172,6 @@ export function resolveBehaviors(
 
   for (const shape of shapes) {
     if (markIds.has(shape.id)) continue
-    if (reservedBars.has(shape.id)) {
-      reject(shape.id, 'crossbar-reserved')
-      continue
-    }
     if (connectors.has(shape.id) || claimedLinks.has(shape.id)) {
       reject(shape.id, (claimedLinks.get(shape.id)?.size ?? 0) > 1 ? 'ambiguous-owner' : 'connector-reserved')
       continue
@@ -196,7 +197,7 @@ export function resolveBehaviors(
         if (!pair?.contacts.length || pair.intersections.length || pair.overlap) continue
         if (shape.kind === 'spiral') {
           const path = pathOf(shape)
-          const gap = Math.min(Math.abs(triangleGap(path[0], mark)), Math.abs(triangleGap(path.at(-1)!, mark)))
+          const gap = Math.min(Math.abs(markGap(path[0], mark)), Math.abs(markGap(path.at(-1)!, mark)))
           if (gap > anchorAllowance(mark, paperSize)) continue
         }
         candidates.push({ shape, mark, role: effect, priority: 2, proximity: distance(mark.center, shape.center) / span(mark) })
@@ -211,7 +212,7 @@ export function resolveBehaviors(
         const pair = relation(shape, mark)
         if (size < s.minShotSize || size > s.maxShotSize || proximity > s.maxShotDistance ||
             pair?.contains || pair?.contacts.length || pair?.intersections.length || pair?.overlap ||
-            triangleGap(shape.center, mark) > -span(shape) * 0.4) return []
+            markGap(shape.center, mark) > -span(shape) * 0.4) return []
         const scope = container.get(shape.id)
         if (scope && !(outerMarks.get(scope) ?? []).includes(mark) && scope !== container.get(mark.id)) return []
         return [{ shape, mark, role: 'shot', priority: scope ? 2 : 1, proximity }]

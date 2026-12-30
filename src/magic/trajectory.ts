@@ -4,28 +4,14 @@ import { behaviorSettings as s } from './behavior-settings.ts'
 
 export const span = (shape: Shape) => Math.max(shape.size.width, shape.size.height)
 
-export function triangleGap(point: Point, mark: Shape) {
-  const vertices = mark.vertices
-  if (vertices.length !== 3) return -distance(point, mark.center)
-  const edges = vertices.map((a, i) => {
-    const b = vertices[(i + 1) % vertices.length]
-    return {
-      side: (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x),
-      gap: segmentDistance(point, a, b),
-    }
-  })
-  const magnitude = Math.min(...edges.map(edge => edge.gap))
-  return edges.every(edge => edge.side >= 0) || edges.every(edge => edge.side <= 0) ? magnitude : -magnitude
-}
-
 export function anchorAllowance(mark: Shape, paperSize: number) {
   return Math.min(span(mark) * s.maxAnchorGap, paperSize * s.maxPaperGap)
 }
 
-export function rayPath(mark: Shape, points: readonly Point[], paperSize: number) {
+export function rayPath(mark: Shape, points: readonly Point[], paperSize: number, gap: (point: Point) => number) {
   if (points.length < 2) return
   const a = points[0], b = points.at(-1)!
-  const first = triangleGap(a, mark), last = triangleGap(b, mark)
+  const first = gap(a), last = gap(b)
   const reverse = first < last
   const anchor = reverse ? last : first, away = reverse ? first : last
   const size = span(mark), tolerance = anchorAllowance(mark, paperSize)
@@ -35,9 +21,9 @@ export function rayPath(mark: Shape, points: readonly Point[], paperSize: number
   const middle = sampled.slice(Math.ceil(sampled.length * s.maxThroughFraction))
   // A stroke arriving from outside may borrow a small endpoint gap; it
   // cannot cut across the mark to leave from the opposite side.
-  if (anchor < 0 && middle.some(point => triangleGap(point, mark) > tolerance * 0.3)) return
+  if (anchor < 0 && middle.some(point => gap(point) > tolerance * 0.3)) return
   // A curved stroke may leave the near edge but must stay outside near its tip.
-  if (sampled.slice(-4).some(point => triangleGap(point, mark) > tolerance * 0.3)) return
+  if (sampled.slice(-4).some(point => gap(point) > tolerance * 0.3)) return
   const bend = Math.max(...sampled.map(point => segmentDistance(point, sampled[0], sampled.at(-1)!))) / distance(a, b)
   return { path, bend, gap: Math.max(0, -anchor) }
 }
