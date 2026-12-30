@@ -23,4 +23,4 @@ function resizeArena() {
 const observer = new ResizeObserver(resizeArena)
 observer.observe(arena)
 window.addEventListener('resize', resizeArena)
-setupParchment(document.querySelector<HTMLElement>('.parchment')!)
+setupParchment(document.querySelector<HTMLElement>('.parchment')!, arena)
