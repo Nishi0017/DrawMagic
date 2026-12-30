@@ -149,10 +149,10 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     nextId = 0
     repaint()
     updateControls()
-    onSheetChange()
     status.textContent = '羊皮紙を送り出しました。次の白紙に描けます。'
     // Hand off the original geometry and timing independently of the bitmap.
     panel.dispatchEvent(new CustomEvent<Sheet>('parchment:send', { bubbles: true, detail: sentSheet }))
+    onSheetChange()
   }
 
   function point(event: PointerEvent): InkPoint {
