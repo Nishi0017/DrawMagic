@@ -1,0 +1,17 @@
+export const relationSettings = {
+  maxDepth: 3,
+  samples: 64,
+  paperTolerance: 0.012,
+  shapeTolerance: 0.085,
+  simplifyFraction: 0.12,
+  intersectionMerge: 0.28,
+  coincidentCoverage: 0.88,
+  coincidentSize: 0.80,
+  partialStrokeCoverage: 0.30,
+  concentricOffset: 0.10,
+  parentAreaMargin: 0.025,
+  endpointReach: 1.20,
+  endpointAmbiguity: 0.24,
+  maxConnectorTravel: 2.35,
+  maxContactPoints: 12,
+} as const

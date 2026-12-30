@@ -1,5 +1,6 @@
 #analysis-toggle,
-#analysis-export {
+#analysis-export,
+#analysis-views button {
   border: 1px solid #a58663;
   border-radius: 4px;
   background: #38293e;
@@ -92,4 +93,25 @@
 
 .is-peeling #analysis-overlay {
   visibility: hidden;
+}
+
+
+#analysis-views {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+#analysis-views button {
+  min-height: 1.9rem;
+}
+
+#analysis-views button[aria-pressed="true"] {
+  background: #624263;
+  border-color: #e0b694;
+}
+
+#analysis li span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
