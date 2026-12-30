@@ -10,6 +10,8 @@ body {
 }
 
 .game {
+  position: relative;
+  isolation: isolate;
   box-sizing: border-box;
   display: grid;
   grid-template-rows: repeat(2, minmax(0, 1fr));
@@ -20,8 +22,7 @@ body {
   box-shadow: 0 0 3rem #080811a6;
 }
 
-.arena,
-.parchment {
+.arena {
   position: relative;
   overflow: hidden;
 }
@@ -48,16 +49,124 @@ h1 {
 }
 
 .parchment {
-  border: 1px solid #98724a;
-  background: radial-gradient(ellipse at center, #f7e9ca, #dbc090);
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  padding-inline: 0.45rem;
+  background: linear-gradient(180deg, #312239, #201925);
+  border-top: 1px solid #a58663;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.parchment::after {
+.paper-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.2rem 0.35rem;
+  color: #f6d7a7;
+  font-size: 0.83rem;
+  letter-spacing: 0.12em;
+}
+
+.paper-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.paper-actions button,
+#peel {
+  font: inherit;
+  color: #f9dfb7;
+  cursor: pointer;
+}
+
+.paper-actions button {
+  min-height: 2.25rem;
+  padding: 0.15rem 0.65rem;
+  border: 1px solid #ac815b;
+  border-radius: 3px;
+  background: #452e46;
+}
+
+.paper-actions button:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.paper-bed {
+  position: relative;
+  min-height: 0;
+  background: radial-gradient(ellipse at center, #f5dfb5, #c99b6d);
+}
+
+#paper {
+  cursor: crosshair;
+}
+
+.paper-bed.is-peeling #paper {
+  opacity: 0;
+}
+
+.paper-overlay {
   position: absolute;
-  inset: 0.75rem;
-  border: 1px solid #94704766;
+  z-index: 2;
+  inset: 0 auto auto 0;
   pointer-events: none;
-  content: "";
+  filter: drop-shadow(0 6px 6px #28112277);
+}
+
+.paper-flight {
+  z-index: 3;
+  transform-origin: center;
+}
+
+#peel {
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.5rem max(0.35rem, env(safe-area-inset-bottom));
+  border: 1px solid #997048;
+  border-top-color: #ffdfa0;
+  border-radius: 0 0 0.5rem 0.5rem;
+  background: linear-gradient(#68434c, #412c40);
+  font-size: 0.82rem;
+  letter-spacing: 0.1em;
+  cursor: grab;
+}
+
+#peel span {
+  margin-right: 0.4rem;
+  color: #ffe1a1;
+}
+
+#peel[aria-disabled="true"] {
+  color: #c7aba1;
+  cursor: default;
+}
+
+#peel.is-ready {
+  background: linear-gradient(#89594f, #6b3c50);
+  border-color: #f2c17b;
+}
+
+button:focus-visible {
+  outline: 2px solid #fff0c9;
+  outline-offset: -3px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 canvas {

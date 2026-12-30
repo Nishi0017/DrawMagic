@@ -14,7 +14,20 @@
         <p id="arena-status" role="status" hidden>この環境では3D画面を表示できません。</p>
       </section>
       <section class="parchment" aria-label="羊皮紙">
-        <canvas id="paper" aria-label="羊皮紙の描画領域"></canvas>
+        <div class="paper-toolbar">
+          <span>羊皮紙</span>
+          <div class="paper-actions">
+            <button id="undo" type="button">一手戻す</button>
+            <button id="clear" type="button">全消去</button>
+          </div>
+        </div>
+        <div class="paper-bed">
+          <canvas id="paper" aria-label="羊皮紙の描画領域"></canvas>
+        </div>
+        <button id="peel" type="button" aria-label="羊皮紙を送り出す" aria-disabled="true">
+          <span aria-hidden="true">⌃</span> 上へめくる
+        </button>
+        <p id="paper-status" class="visually-hidden" role="status"></p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
