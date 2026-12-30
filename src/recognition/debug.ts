@@ -4,6 +4,9 @@ import type { Shape } from './recognize.ts'
 import type { ShapeKind } from './classify.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
 import type { Point } from './geometry.ts'
+import { createAnalysisQueue } from '../magic/analysis-queue.ts'
+import { elementNames, formNames } from '../magic/definitions.ts'
+import type { AnalysisResult } from './protocol.ts'
 import type { MagicEvaluation } from '../evaluation/evaluate.ts'
 import type { Metric } from '../evaluation/shape-quality.ts'
 
@@ -17,7 +20,7 @@ const complexityNames = {
   forms: '独立図形', regions: '閉領域', intersections: '交点', connections: '接続', layers: '階層', ink: '有効な線量',
 }
 
-type View = 'shapes' | 'relations' | 'hierarchy' | 'evaluation'
+type View = 'shapes' | 'relations' | 'hierarchy' | 'evaluation' | 'magic'
 
 const names: Record<ShapeKind, string> = {
   dot: '点', line: '直線', circle: '円', ellipse: '楕円',
@@ -46,17 +49,21 @@ export function setupRecognitionDebug(game: HTMLElement) {
   } catch {
     // The parchment still works if the browser or site blocks workers.
   }
-  let revision = 0
-  let inFlight = false
   let sheet: Sheet | undefined
   let shapes: Shape[] = []
   let structure: RelationAnalysis | undefined
   let evaluation: MagicEvaluation | undefined
-  let evaluationMs = 0
   let view: View = 'shapes'
-  let relationMs = 0
-  let state: 'ready' | 'pending' | 'error' = worker ? 'ready' : 'error'
-  let analysisMs = 0
+  const queue = createAnalysisQueue(
+    request => worker?.postMessage(request),
+    () => {
+      shapes = queue.draft?.shapes ?? []
+      structure = queue.draft?.structure
+      evaluation = queue.draft?.evaluation
+      render()
+    },
+    cast => game.dispatchEvent(new CustomEvent('magic:cast', { bubbles: true, detail: cast })),
+  )
 
   function redraw() {
     if (overlay.hidden) return
@@ -157,10 +164,11 @@ export function setupRecognitionDebug(game: HTMLElement) {
 
   function render() {
     if (area.hidden) return
-    save.disabled = !sheet?.strokes.length || state !== 'ready'
+    save.disabled = !queue.draft && queue.latestCast?.status !== 'ready'
+    const state = queue.state
     status.textContent = state === 'error' ? '解析を実行できませんでした。'
-      : state === 'pending' ? '解析中…' : shapes.length ? '' : '羊皮紙に図形を描くと、ここに結果が表示されます。'
-    const rows = view === 'shapes' ? shapeRows()
+      : state === 'pending' ? '解析中…' : shapes.length || view === 'magic' ? '' : '羊皮紙に図形を描くと、ここに結果が表示されます。'
+    const rows = view === 'magic' ? magicRows() : view === 'shapes' ? shapeRows()
       : view === 'evaluation' ? evaluation && shapes.length ? evaluationRows(evaluation) : []
       : structure ? structureRows(structure) : []
     list.replaceChildren(...rows)
@@ -301,38 +309,50 @@ export function setupRecognitionDebug(game: HTMLElement) {
     })
   }
 
-  function scheduleAnalysis() {
-    const current = revision
-    setTimeout(() => {
-      if (!worker || inFlight || state !== 'pending' || current !== revision) return
-      inFlight = true
-      worker.postMessage({ revision, sheet })
-    }, 0)
+  function magicRows() {
+    const rows: HTMLLIElement[] = []
+    function section(title: string, pending: string, result?: AnalysisResult) {
+      const heading = document.createElement('li')
+      heading.className = 'evaluation-heading'
+      heading.textContent = title
+      rows.push(heading)
+      if (!result) {
+        rows.push(rowText(pending, ''))
+        return
+      }
+      const labelById = new Map(result.shapes.map(shape => [shape.id, `#${shape.order + 1} ${names[shape.kind]}`]))
+      const labels = (ids: string[]) => ids.map(id => labelById.get(id) ?? id).join('、') || 'なし'
+      for (const spell of result.magic.spells) {
+        const row = rowText(spell.name, `${elementNames[spell.element]} · ${formNames[spell.form]}`)
+        row.className = 'evaluation-summary'
+        row.dataset.element = spell.element
+        rows.push(row, rowText('構成図形', labels(spell.shapeIds)), rowText('外周', labels(spell.borders.map(border => border.shapeId))))
+        const { reason } = spell
+        const why = reason.rule === 'crossed-triangle' ? '左右の辺を横切る横線'
+          : reason.ambiguousBars?.length ? '横線の候補が複数あるため三角形の属性を維持'
+          : reason.rule === 'triangle' ? '三角形の向き' : '属性紋のない紙の図形'
+        rows.push(rowText('判定理由', why))
+      }
+      rows.push(rowText('未使用の図形', labels(result.magic.unusedShapeIds)),
+        rowText('未使用の筆画', result.magic.unusedStrokeIds.map(String).join('、') || 'なし'))
+    }
+    section('編集中', queue.state === 'pending' ? '解析中…' : '未描画', queue.draft)
+    const cast = queue.latestCast
+    section(cast ? `直前の発動 #${cast.id}` : '直前の発動',
+      cast?.status === 'pending' ? '発動した紙を解析中…'
+        : cast?.status === 'error' ? '発動した紙の解析に失敗しました' : '未発動', cast?.analysis)
+    return rows
   }
 
-  if (worker) worker.onmessage = ({ data }: MessageEvent<{
-    revision: number; shapes: Shape[]; structure: RelationAnalysis; evaluation: MagicEvaluation; analysisMs: number; relationMs: number; evaluationMs: number
-  }>) => {
-    inFlight = false
-    if (data.revision !== revision) {
-      if (state === 'pending') scheduleAnalysis()
-      return
+  if (worker) {
+    worker.onmessage = ({ data }: MessageEvent<AnalysisResult>) => queue.receive(data)
+    worker.onerror = () => {
+      worker?.terminate()
+      worker = undefined
+      queue.fail()
     }
-    shapes = data.shapes
-    structure = data.structure
-    evaluation = data.evaluation
-    evaluationMs = data.evaluationMs
-    relationMs = data.relationMs
-    analysisMs = data.analysisMs
-    state = 'ready'
-    render()
-  }
-  if (worker) worker.onerror = () => {
-    worker?.terminate()
-    worker = undefined
-    state = 'error'
-    render()
-  }
+  } else queue.fail()
+  game.addEventListener('parchment:send', event => queue.release((event as CustomEvent<Sheet>).detail))
   toggle.addEventListener('click', () => {
     area.hidden = !area.hidden
     overlay.hidden = area.hidden
@@ -347,8 +367,12 @@ export function setupRecognitionDebug(game: HTMLElement) {
     })
   }
   save.addEventListener('click', () => {
-    if (!sheet?.strokes.length || state !== 'ready') return
-    const blob = new Blob([JSON.stringify({ schemaVersion: 3, sheet, shapes, structure, evaluation, analysisMs, relationMs, evaluationMs }, null, 2)], { type: 'application/json' })
+    const draft = queue.draft
+    const lastCast = queue.latestCast
+    if (!draft && lastCast?.status !== 'ready') return
+    const blob = new Blob([JSON.stringify({
+      schemaVersion: 4, sheet: draft ? sheet : null, ...draft, lastCast,
+    }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -359,14 +383,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
   new ResizeObserver(redraw).observe(overlay)
 
   return (updated?: Sheet) => {
-    revision++
     sheet = updated
-    shapes = []
-    structure = undefined
-    evaluation = undefined
-    state = !worker ? 'error' : sheet?.strokes.length ? 'pending' : 'ready'
-    // Yield past the ink commit and keep only the newest pending sheet.
-    if (state === 'pending') scheduleAnalysis()
-    render()
+    queue.update(updated)
   }
 }
