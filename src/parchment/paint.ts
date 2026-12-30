@@ -47,7 +47,7 @@ export function paintPaper(ctx: CanvasRenderingContext2D, { width, height }: Siz
   }
 }
 
-export function paintInk(ctx: CanvasRenderingContext2D, sheet: Sheet, viewport: Size, points: InkPoint[], start: number, finish = true) {
+export function paintInk(ctx: CanvasRenderingContext2D, sheet: Sheet, viewport: Size, points: InkPoint[], start: number, finish = true, luminous = false) {
   const fit = fitSheet(sheet, viewport)
   ctx.save()
   ctx.translate(fit.x, fit.y)
@@ -55,9 +55,9 @@ export function paintInk(ctx: CanvasRenderingContext2D, sheet: Sheet, viewport: 
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   ctx.lineWidth = 2.65
-  ctx.strokeStyle = ctx.fillStyle = '#3f204a'
-  ctx.shadowColor = '#a347b386'
-  ctx.shadowBlur = 4
+  ctx.strokeStyle = ctx.fillStyle = luminous ? '#fbd6ff' : '#3f204a'
+  ctx.shadowColor = luminous ? '#bd59fa' : '#a347b386'
+  ctx.shadowBlur = luminous ? 12 : 4
 
   // Midpoints join consecutive quadratics while the original samples stay intact.
   ctx.beginPath()
@@ -81,7 +81,11 @@ export function paintInk(ctx: CanvasRenderingContext2D, sheet: Sheet, viewport: 
     const previous = points[points.length - 2]
     const last = points[points.length - 1]
     ctx.beginPath()
-    ctx.moveTo((previous.x + last.x) / 2, (previous.y + last.y) / 2)
+    const tailStart = points.length === 2 ? previous : {
+      x: (previous.x + last.x) / 2,
+      y: (previous.y + last.y) / 2,
+    }
+    ctx.moveTo(tailStart.x, tailStart.y)
     ctx.lineTo(last.x, last.y)
     ctx.stroke()
   }

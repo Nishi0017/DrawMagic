@@ -1,5 +1,5 @@
 import { canvasSize } from '../canvas-size.ts'
-import { paintCurl } from './curl.ts'
+import { flightPose, flightTiming, liftSettings, paintLift, peelPose } from './lift.ts'
 import { makeGrain, paintInk, paintPaper } from './paint.ts'
 import {
   canReleaseSheet, clipToSheet, fitSheet, isOnSheet, peelThreshold,
@@ -10,7 +10,7 @@ type Gesture =
   | { kind: 'ink'; id: number; stroke: Stroke; painted: number; leftPaper: boolean }
   | { kind: 'peel'; id: number; originX: number; originY: number; distance: number; moved: boolean }
 
-export function setupParchment(panel: HTMLElement) {
+export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement) {
   const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
   const bed = panel.querySelector<HTMLElement>('.paper-bed')!
   const grip = panel.querySelector<HTMLButtonElement>('#peel')!
@@ -55,14 +55,13 @@ export function setupParchment(panel: HTMLElement) {
     }
   }
 
-  function showCurl(distance: number) {
+  function showLift(distance: number) {
     if (!peelView) {
       peelView = newOverlay()
       bed.append(peelView)
       bed.classList.add('is-peeling')
     }
-    const distanceInPixels = distance * paper.height / paper.clientHeight
-    paintCurl(peelView, paper, distanceInPixels)
+    paintLift(peelView, paper, peelPose(distance, paper.clientHeight))
     grip.classList.toggle('is-ready', distance >= peelThreshold(paper.clientHeight))
   }
 
@@ -94,7 +93,7 @@ export function setupParchment(panel: HTMLElement) {
       if (remaining === 0) {
         stopReturn()
       } else {
-        showCurl(distance * remaining ** 3)
+        showLift(distance * remaining ** 3)
         returningFrame = requestAnimationFrame(tick)
       }
     }
@@ -109,32 +108,42 @@ export function setupParchment(panel: HTMLElement) {
     source.width = paper.width
     source.height = paper.height
     source.getContext('2d')!.drawImage(paper, 0, 0)
-    const cssHeight = paper.clientHeight
-    const initialCurl = distance * source.height / cssHeight
-    const lift = bed.offsetTop + panel.offsetTop
-    const duration = reducedMotion.matches ? 260 : 780
+    const size = viewport()
+    const bedBox = bed.getBoundingClientRect()
+    const arenaBox = arena.getBoundingClientRect()
+    const center = bedBox.top + bedBox.height / 2
+    const boundary = arenaBox.bottom - center
+    const target = arenaBox.top + arenaBox.height * liftSettings.arrivalPosition - center
+    const initial = peelPose(distance, size.height)
+    const reduced = reducedMotion.matches
+    const { travel, hold, fade } = flightTiming(reduced)
+    const litInk = document.createElement('canvas')
+    litInk.width = source.width
+    litInk.height = source.height
+    const light = litInk.getContext('2d')!
+    light.setTransform(source.width / size.width, 0, 0, source.height / size.height, 0, 0)
+    for (const stroke of sentSheet.strokes) {
+      paintInk(light, sentSheet, size, stroke.points, 0, true, true)
+    }
+
     overlay.classList.add('paper-flight')
-    overlay.style.width = `${paper.clientWidth}px`
-    overlay.style.height = `${cssHeight}px`
+    overlay.style.width = `${size.width}px`
+    overlay.style.height = `${size.height}px`
     bed.append(overlay)
     peelView = undefined
     stopReturn()
-    paintCurl(overlay, source, initialCurl)
-    const flight = overlay.animate([
-      { transform: 'translateY(0)', opacity: 1 },
-      { transform: `translateY(${-lift * 0.37}px) scale(.89) rotate(-4deg)`, opacity: 1, offset: 0.38 },
-      { transform: `translateY(${-lift * 0.68 - cssHeight * 0.36}px) scale(.49) rotate(8deg)`, opacity: 1, offset: 0.76 },
-      { transform: `translateY(${-lift * 0.83 - cssHeight * 0.4}px) scale(.29) rotate(12deg)`, opacity: 0 },
-    ], { duration, easing: 'cubic-bezier(.2,.55,.3,1)', fill: 'forwards' })
+    paintLift(overlay, source, initial)
     const start = performance.now()
-    function unfold(now: number) {
-      if (!overlay.isConnected) return
-      const remaining = Math.max(0, 1 - (now - start) / (duration * 0.42))
-      paintCurl(overlay, source, initialCurl * remaining ** 2)
-      if (remaining > 0) requestAnimationFrame(unfold)
+    function animate(now: number) {
+      const elapsed = Math.max(0, now - start)
+      if (elapsed >= travel + hold + fade) {
+        overlay.remove()
+        return
+      }
+      paintLift(overlay, source, flightPose(initial, boundary, target, size.width, elapsed, reduced), litInk)
+      requestAnimationFrame(animate)
     }
-    requestAnimationFrame(unfold)
-    void flight.finished.then(() => overlay.remove(), () => overlay.remove())
+    requestAnimationFrame(animate)
 
     sheet = undefined
     nextId = 0
@@ -163,7 +172,7 @@ export function setupParchment(panel: HTMLElement) {
         paintInk(ctx, sheet!, viewport(), gesture.stroke.points, gesture.painted, false)
         gesture.painted = gesture.stroke.points.length
       } else if (gesture?.kind === 'peel') {
-        showCurl(gesture.distance)
+        showLift(gesture.distance)
       }
     })
   }
@@ -279,7 +288,7 @@ export function setupParchment(panel: HTMLElement) {
   const observer = new ResizeObserver(() => {
     repaint()
     stopReturn()
-    if (gesture?.kind === 'peel') showCurl(gesture.distance)
+    if (gesture?.kind === 'peel') showLift(gesture.distance)
   })
   observer.observe(paper)
   window.addEventListener('resize', repaint)
