@@ -49,3 +49,22 @@ export const examples = {
     ring(171, 149, 24), [point(170, 135), point(170, 164)]),
   'repeat-circle': makeSheet(...Array.from({ length: 15 }, () => ring(160, 143, 71))),
 }
+
+export function droplet(x: number, y: number, width: number, height: number, asymmetry = 0) {
+  function side(sign: number) {
+    const a = point(x, y - height / 2)
+    const b = point(x + width * (sign * .11 + asymmetry), y - height * .17)
+    const c = point(x + width * (sign + asymmetry), y + height / 2)
+    const d = point(x, y + height / 2)
+    return range(41, i => {
+      const t = i / 40, u = 1 - t
+      return point(u ** 3 * a.x + 3 * u ** 2 * t * b.x + 3 * u * t ** 2 * c.x + t ** 3 * d.x,
+        u ** 3 * a.y + 3 * u ** 2 * t * b.y + 3 * u * t ** 2 * c.y + t ** 3 * d.y)
+    })
+  }
+  return single([side(1), side(-1).reverse()])
+}
+
+export function wave(x: number, y: number, width: number, amplitude: number, cycles = 1) {
+  return range(65, i => point(x + width * i / 64, y + amplitude * Math.sin(i / 64 * Math.PI * 2 * cycles)))
+}

@@ -16,7 +16,6 @@ export const rejectionNames = {
   'shot-limit': '発射数の上限を超過',
   'same-role': '同じ種類の別の図形を採用',
   'connector-reserved': '図形間の接続線',
-  'crossbar-reserved': '属性横線の候補のため形態指定から除外',
   'no-applicable-role': '配置や接続が適用条件を満たさない',
   'aid-limit': '補助効果の上限を超過',
 }

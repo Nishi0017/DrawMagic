@@ -12,6 +12,7 @@ export const evaluationSettings = {
   straightError: 0.10,
   polygonError: 0.084,
   radiallyFittedError: 0.23,
+  dropFitError: 0.28,
   roundnessError: 0.27,
   cornerWindow: 3,
   cornerError: 1.3,

@@ -1,3 +1,4 @@
+import { dropFit } from '../recognition/element-outlines.ts'
 import type { Stroke } from '../parchment/sheet.ts'
 import type { Shape } from '../recognition/recognize.ts'
 import { bounds, clamp, distance, mean, mix, resample, rms, segmentDistance, turn, type Point } from '../recognition/geometry.ts'
@@ -111,6 +112,10 @@ export function evaluateShape(shape: Shape, strokes: Stroke[]) {
       metrics.idealFit = fit.idealFit
       if (shape.kind === 'circle') metrics.roundness = fit.roundness
       weights = shape.kind === 'circle' ? s.weights.round : s.weights.ellipse
+    } else if (shape.kind === 'droplet') {
+      const fit = dropFit(samples)
+      metrics.idealFit = clamp(1 - (fit?.error ?? s.dropFitError) / s.dropFitError)
+      weights = s.weights.ellipse
     } else if (shape.kind === 'line') {
       const error = rms(samples.map(p => segmentDistance(p, samples[0], samples.at(-1)!))) / span
       metrics.idealFit = metrics.straightness = clamp(1 - error / s.straightError)
