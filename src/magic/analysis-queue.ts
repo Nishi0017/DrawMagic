@@ -5,6 +5,7 @@ interface Job {
   request: AnalysisRequest
   result?: AnalysisResult
   castId?: number
+  sentSheet?: Sheet
 }
 
 export interface Cast {
@@ -17,7 +18,7 @@ export interface Cast {
 export function createAnalysisQueue(
   submit: (request: AnalysisRequest) => void,
   onUpdate: () => void,
-  onCast: (cast: Cast) => void,
+  onCast: (cast: Cast, sentSheet: Sheet) => void,
 ) {
   let revision = 0
   let castId = 0
@@ -57,7 +58,7 @@ export function createAnalysisQueue(
     }
     const cast: Cast = { id, sheet: job.request.sheet, status: 'ready', analysis }
     if (latest?.id === cast.id) latest = cast
-    onCast(cast)
+    onCast(cast, job.sentSheet!)
   }
 
   return {
@@ -80,6 +81,7 @@ export function createAnalysisQueue(
       draft = undefined
       source = undefined
       job.castId = ++castId
+      job.sentSheet = sheet
       latest = { id: castId, sheet: job.request.sheet, status: failed ? 'error' : 'pending' }
       if (!failed) {
         if (job.result) finishCast(job, job.result)

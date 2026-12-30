@@ -63,7 +63,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
       evaluation = queue.draft?.evaluation
       render()
     },
-    cast => game.dispatchEvent(new CustomEvent('magic:cast', { bubbles: true, detail: cast })),
+    (cast, sourceSheet) => game.dispatchEvent(new CustomEvent('magic:cast', { bubbles: true, detail: { ...cast, sourceSheet } })),
   )
 
   function redraw() {
