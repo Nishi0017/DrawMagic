@@ -1,0 +1,278 @@
+import { canvasSize } from '../canvas-size.ts'
+import { paintCurl } from './curl.ts'
+import { makeGrain, paintInk, paintPaper } from './paint.ts'
+import {
+  canReleaseSheet, clipToSheet, fitSheet, isOnSheet, peelThreshold,
+  type InkPoint, type Sheet, type Stroke,
+} from './sheet.ts'
+
+type Gesture =
+  | { kind: 'ink'; id: number; stroke: Stroke; painted: number; leftPaper: boolean }
+  | { kind: 'peel'; id: number; origin: number; distance: number }
+
+export function setupParchment(panel: HTMLElement) {
+  const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
+  const bed = panel.querySelector<HTMLElement>('.paper-bed')!
+  const grip = panel.querySelector<HTMLButtonElement>('#peel')!
+  const undo = panel.querySelector<HTMLButtonElement>('#undo')!
+  const clear = panel.querySelector<HTMLButtonElement>('#clear')!
+  const status = panel.querySelector<HTMLElement>('#paper-status')!
+  const ctx = paper.getContext('2d')!
+  const grain = makeGrain()
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  let sheet: Sheet | undefined
+  let firstTime = 0
+  let nextId = 0
+  let gesture: Gesture | undefined
+  let frame = 0
+  let peelView: HTMLCanvasElement | undefined
+  let returningFrame = 0
+
+  const viewport = () => ({ width: paper.clientWidth, height: paper.clientHeight })
+
+  function updateControls() {
+    const blocked = Boolean(gesture) || !sheet?.strokes.length
+    undo.disabled = blocked
+    clear.disabled = blocked
+    grip.setAttribute('aria-disabled', String(blocked && gesture?.kind !== 'peel'))
+  }
+
+  function repaint() {
+    const size = viewport()
+    if (size.width === 0 || size.height === 0) return
+    const pixels = canvasSize(size.width, size.height, devicePixelRatio)
+    if (paper.width !== pixels.width || paper.height !== pixels.height) {
+      paper.width = pixels.width
+      paper.height = pixels.height
+    }
+    ctx.setTransform(pixels.width / size.width, 0, 0, pixels.height / size.height, 0, 0)
+    paintPaper(ctx, size, grain)
+    if (!sheet) return
+    for (const stroke of sheet.strokes) paintInk(ctx, sheet, size, stroke.points, 0)
+    if (gesture?.kind === 'ink') {
+      paintInk(ctx, sheet, size, gesture.stroke.points, 0, false)
+      gesture.painted = gesture.stroke.points.length
+    }
+  }
+
+  function showCurl(distance: number) {
+    if (!peelView) {
+      peelView = newOverlay()
+      bed.append(peelView)
+      bed.classList.add('is-peeling')
+    }
+    const distanceInPixels = distance * paper.height / paper.clientHeight
+    paintCurl(peelView, paper, distanceInPixels)
+    grip.classList.toggle('is-ready', distance >= peelThreshold(paper.clientHeight))
+  }
+
+  function newOverlay() {
+    const overlay = document.createElement('canvas')
+    overlay.width = paper.width
+    overlay.height = paper.height
+    overlay.className = 'paper-overlay'
+    overlay.setAttribute('aria-hidden', 'true')
+    return overlay
+  }
+
+  function stopReturn() {
+    cancelAnimationFrame(returningFrame)
+    peelView?.remove()
+    peelView = undefined
+    bed.classList.remove('is-peeling')
+    grip.classList.remove('is-ready')
+  }
+
+  function returnPaper(distance: number) {
+    if (!peelView || reducedMotion.matches || distance <= 0) {
+      stopReturn()
+      return
+    }
+    const start = performance.now()
+    function tick(now: number) {
+      const remaining = Math.max(0, 1 - (now - start) / 200)
+      if (remaining === 0) {
+        stopReturn()
+      } else {
+        showCurl(distance * remaining ** 3)
+        returningFrame = requestAnimationFrame(tick)
+      }
+    }
+    returningFrame = requestAnimationFrame(tick)
+  }
+
+  function sendPaper(distance: number) {
+    if (!sheet?.strokes.length) return
+    const sentSheet = sheet
+    const overlay = peelView ?? newOverlay()
+    const source = document.createElement('canvas')
+    source.width = paper.width
+    source.height = paper.height
+    source.getContext('2d')!.drawImage(paper, 0, 0)
+    const cssHeight = paper.clientHeight
+    const initialCurl = distance * source.height / cssHeight
+    const lift = bed.offsetTop + panel.offsetTop
+    const duration = reducedMotion.matches ? 260 : 780
+    overlay.classList.add('paper-flight')
+    overlay.style.width = `${paper.clientWidth}px`
+    overlay.style.height = `${cssHeight}px`
+    bed.append(overlay)
+    peelView = undefined
+    stopReturn()
+    paintCurl(overlay, source, initialCurl)
+    const flight = overlay.animate([
+      { transform: 'translateY(0)', opacity: 1 },
+      { transform: `translateY(${-lift * 0.37}px) scale(.89) rotate(-4deg)`, opacity: 1, offset: 0.38 },
+      { transform: `translateY(${-lift * 0.68 - cssHeight * 0.36}px) scale(.49) rotate(8deg)`, opacity: 1, offset: 0.76 },
+      { transform: `translateY(${-lift * 0.83 - cssHeight * 0.4}px) scale(.29) rotate(12deg)`, opacity: 0 },
+    ], { duration, easing: 'cubic-bezier(.2,.55,.3,1)', fill: 'forwards' })
+    const start = performance.now()
+    function unfold(now: number) {
+      if (!overlay.isConnected) return
+      const remaining = Math.max(0, 1 - (now - start) / (duration * 0.42))
+      paintCurl(overlay, source, initialCurl * remaining ** 2)
+      if (remaining > 0) requestAnimationFrame(unfold)
+    }
+    requestAnimationFrame(unfold)
+    void flight.finished.then(() => overlay.remove(), () => overlay.remove())
+
+    sheet = undefined
+    nextId = 0
+    repaint()
+    updateControls()
+    status.textContent = '羊皮紙を送り出しました。次の白紙に描けます。'
+    // Hand off the original geometry and timing independently of the bitmap.
+    panel.dispatchEvent(new CustomEvent<Sheet>('parchment:send', { bubbles: true, detail: sentSheet }))
+  }
+
+  function point(event: PointerEvent): InkPoint {
+    const box = paper.getBoundingClientRect()
+    const fit = fitSheet(sheet!, box)
+    return {
+      x: (event.clientX - box.left - fit.x) / fit.scale,
+      y: (event.clientY - box.top - fit.y) / fit.scale,
+      time: Math.max(0, event.timeStamp - firstTime),
+    }
+  }
+
+  function schedulePaint() {
+    if (frame) return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      if (gesture?.kind === 'ink' && gesture.painted < gesture.stroke.points.length) {
+        paintInk(ctx, sheet!, viewport(), gesture.stroke.points, gesture.painted, false)
+        gesture.painted = gesture.stroke.points.length
+      } else if (gesture?.kind === 'peel') {
+        showCurl(gesture.distance)
+      }
+    })
+  }
+
+  function addSample(event: PointerEvent, ink: Extract<Gesture, { kind: 'ink' }>) {
+    if (ink.leftPaper) return
+    const sample = point(event)
+    const previous = ink.stroke.points.at(-1)!
+    const inside = isOnSheet(sample, sheet!)
+    const next = inside ? sample : clipToSheet(previous, sample, sheet!)
+    if (next.x !== previous.x || next.y !== previous.y) ink.stroke.points.push(next)
+    ink.leftPaper = !inside
+  }
+
+  function startInk(event: PointerEvent) {
+    if (gesture || event.button !== 0) return
+    stopReturn()
+    if (!sheet) {
+      sheet = { ...viewport(), strokes: [] }
+      firstTime = event.timeStamp
+    }
+    const start = point(event)
+    if (!isOnSheet(start, sheet)) return
+    paper.setPointerCapture(event.pointerId)
+    gesture = { kind: 'ink', id: event.pointerId, stroke: { id: nextId++, points: [start] }, painted: 0, leftPaper: false }
+    updateControls()
+    schedulePaint()
+  }
+
+  function startPeel(event: PointerEvent) {
+    if (gesture || event.button !== 0 || !sheet?.strokes.length) return
+    stopReturn()
+    grip.setPointerCapture(event.pointerId)
+    gesture = { kind: 'peel', id: event.pointerId, origin: event.clientY, distance: 0 }
+    updateControls()
+  }
+
+  function move(event: PointerEvent) {
+    if (gesture?.id !== event.pointerId) return
+    if (gesture.kind === 'ink') {
+      for (const sample of event.getCoalescedEvents?.() ?? []) addSample(sample, gesture)
+      addSample(event, gesture)
+    } else {
+      gesture.distance = Math.max(0, gesture.origin - event.clientY)
+    }
+    schedulePaint()
+  }
+
+  function finish(event: PointerEvent) {
+    if (gesture?.id !== event.pointerId) return
+    const cancelled = event.type !== 'pointerup'
+    const active = gesture
+    gesture = undefined
+    if (active.kind === 'ink') {
+      if (!cancelled) {
+        addSample(event, active)
+        sheet!.strokes.push(active.stroke)
+        paintInk(ctx, sheet!, viewport(), active.stroke.points, active.painted)
+        status.textContent = ''
+      } else {
+        if (!sheet!.strokes.length) sheet = undefined
+        repaint()
+      }
+    } else {
+      const distance = cancelled ? active.distance : Math.max(0, active.origin - event.clientY)
+      if (canReleaseSheet(sheet!, distance, paper.clientHeight, cancelled)) {
+        sendPaper(distance)
+      } else {
+        returnPaper(distance)
+      }
+    }
+    updateControls()
+  }
+
+  paper.addEventListener('pointerdown', startInk)
+  grip.addEventListener('pointerdown', startPeel)
+  const pointerTargets: HTMLElement[] = [paper, grip]
+  for (const target of pointerTargets) {
+    target.addEventListener('pointermove', move)
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      target.addEventListener(type, finish)
+    }
+  }
+  panel.addEventListener('contextmenu', event => event.preventDefault())
+  undo.addEventListener('click', () => {
+    if (gesture || !sheet) return
+    stopReturn()
+    sheet.strokes.pop()
+    if (!sheet.strokes.length) sheet = undefined
+    repaint()
+    updateControls()
+  })
+  clear.addEventListener('click', () => {
+    if (gesture) return
+    stopReturn()
+    sheet = undefined
+    repaint()
+    updateControls()
+  })
+  grip.addEventListener('click', event => {
+    if (event.detail === 0 && !gesture && sheet?.strokes.length) sendPaper(0)
+  })
+
+  const observer = new ResizeObserver(() => {
+    repaint()
+    stopReturn()
+    if (gesture?.kind === 'peel') showCurl(gesture.distance)
+  })
+  observer.observe(paper)
+  window.addEventListener('resize', repaint)
+  updateControls()
+}

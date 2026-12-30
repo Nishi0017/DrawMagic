@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#151627">
+    <title>描け、魔法</title>
+  </head>
+  <body>
+    <main class="game">
+      <section class="arena" aria-labelledby="arena-title">
+        <h1 id="arena-title">描け、魔法</h1>
+        <canvas id="arena" aria-label="決闘場の3D画面"></canvas>
+        <p id="arena-status" role="status" hidden>この環境では3D画面を表示できません。</p>
+      </section>
+      <section class="parchment" aria-label="羊皮紙">
+        <div class="paper-toolbar">
+          <span>羊皮紙</span>
+          <div class="paper-actions">
+            <button id="undo" type="button">一手戻す</button>
+            <button id="clear" type="button">全消去</button>
+          </div>
+        </div>
+        <div class="paper-bed">
+          <canvas id="paper" aria-label="羊皮紙の描画領域"></canvas>
+        </div>
+        <button id="peel" type="button" aria-label="羊皮紙を送り出す" aria-disabled="true">
+          <span aria-hidden="true">⌃</span> 上へめくる
+        </button>
+        <p id="paper-status" class="visually-hidden" role="status"></p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
