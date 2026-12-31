@@ -27,14 +27,13 @@ export function createAnalysisQueue(
   let active: Job | undefined
   let latest: Cast | undefined
   let failed = false
-  let scheduled = false
+  let scheduled: ReturnType<typeof setTimeout> | undefined
   const pendingCasts: Job[] = []
 
   function schedule() {
     if (scheduled || active || failed) return
-    scheduled = true
-    setTimeout(() => {
-      scheduled = false
+    scheduled = setTimeout(() => {
+      scheduled = undefined
       if (active || failed) return
       active = pendingCasts.shift() ?? (draft?.result ? undefined : draft)
       if (active) submit(active.request)
@@ -98,6 +97,16 @@ export function createAnalysisQueue(
       if (job.castId !== undefined) finishCast(job, result)
       else if (job === draft) job.result = result
       schedule()
+      onUpdate()
+    },
+    reset() {
+      clearTimeout(scheduled)
+      scheduled = undefined
+      active = draft = undefined
+      source = latest = undefined
+      pendingCasts.length = 0
+      castId = 0
+      failed = false
       onUpdate()
     },
     fail() {

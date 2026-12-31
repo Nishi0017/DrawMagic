@@ -29,11 +29,13 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   let frame = 0
   let peelView: HTMLCanvasElement | undefined
   let returningFrame = 0
+  let enabled = true
+  const flights = new Map<HTMLCanvasElement, number>()
 
   const viewport = () => ({ width: paper.clientWidth, height: paper.clientHeight })
 
   function updateControls() {
-    const blocked = Boolean(gesture) || !sheet?.strokes.length
+    const blocked = !enabled || Boolean(gesture) || !sheet?.strokes.length
     undo.disabled = blocked
     clear.disabled = blocked
     grip.setAttribute('aria-disabled', String(blocked && gesture?.kind !== 'peel'))
@@ -103,7 +105,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   }
 
   function sendPaper(distance: number) {
-    if (!sheet?.strokes.length) return
+    if (!enabled || !sheet?.strokes.length) return
     const sentSheet = sheet
     latestSent = sentSheet
     const overlay = peelView ?? newOverlay()
@@ -175,12 +177,13 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
       }
       if (elapsed >= travel + hold + fade) {
         overlay.remove()
+        flights.delete(overlay)
         return
       }
       paintLift(overlay, source, flightPose(initial, boundary, target, size.width, elapsed, reduced), lit ? litInk : undefined)
-      requestAnimationFrame(animate)
+      flights.set(overlay, requestAnimationFrame(animate))
     }
-    requestAnimationFrame(animate)
+    flights.set(overlay, requestAnimationFrame(animate))
 
     sheet = undefined
     nextId = 0
@@ -226,7 +229,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   }
 
   function startInk(event: PointerEvent) {
-    if (gesture || event.button !== 0) return
+    if (!enabled || gesture || event.button !== 0) return
     stopReturn()
     if (!sheet) {
       sheet = { ...viewport(), strokes: [] }
@@ -248,7 +251,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   }
 
   function startPeel(event: PointerEvent) {
-    if (gesture || event.button !== 0 || !sheet?.strokes.length) return
+    if (!enabled || gesture || event.button !== 0 || !sheet?.strokes.length) return
     stopReturn()
     grip.setPointerCapture(event.pointerId)
     gesture = { kind: 'peel', id: event.pointerId, originX: event.clientX, originY: event.clientY, distance: 0, moved: false }
@@ -306,7 +309,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   }
   panel.addEventListener('contextmenu', event => event.preventDefault())
   undo.addEventListener('click', () => {
-    if (gesture || !sheet) return
+    if (!enabled || gesture || !sheet) return
     stopReturn()
     sheet.strokes.pop()
     if (!sheet.strokes.length) sheet = undefined
@@ -315,7 +318,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     onSheetChange(sheet)
   })
   clear.addEventListener('click', () => {
-    if (gesture) return
+    if (!enabled || gesture) return
     stopReturn()
     sheet = undefined
     repaint()
@@ -334,4 +337,41 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   observer.observe(paper)
   window.addEventListener('resize', repaint)
   updateControls()
+
+  function cancelGesture() {
+    const active = gesture
+    gesture = undefined
+    if (active) {
+      const node = active.kind === 'ink' ? paper : grip
+      if (node.hasPointerCapture(active.id)) node.releasePointerCapture(active.id)
+    }
+    cancelAnimationFrame(frame)
+    frame = 0
+    stopReturn()
+  }
+
+  return {
+    setEnabled(next: boolean) {
+      if (next === enabled) return
+      enabled = next
+      if (!enabled) {
+        cancelGesture()
+        repaint()
+      }
+      updateControls()
+    },
+    reset() {
+      cancelGesture()
+      for (const [overlay, id] of flights) {
+        cancelAnimationFrame(id)
+        overlay.remove()
+      }
+      flights.clear()
+      sheet = latestSent = undefined
+      firstTime = nextId = 0
+      status.textContent = ''
+      repaint()
+      updateControls()
+    },
+  }
 }

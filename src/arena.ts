@@ -8,6 +8,9 @@ import { createParticles } from './casting/particles.ts'
 import { createVisuals } from './casting/visuals.ts'
 import { flightPoint, makeFlight, shotOrigin, spellOrigin } from './casting/trajectory.ts'
 import { palette, rangeSettings as s } from './casting/settings.ts'
+import { createAim, createContact, type HitTarget, type Point3 } from './duel/collision.ts'
+import type { createDuel, DuelHit, Fighter } from './duel/state.ts'
+import { createWizard } from './duel/wizard.ts'
 import type { PaperArrival } from './casting/sync.ts'
 
 const appearance = (spell: BasicMagic) => spell.fusion?.primary ?? spell.element
@@ -16,11 +19,11 @@ const accent = (spell: BasicMagic) => spell.fusion?.secondary ?? spell.element
 interface Animation {
   age: number
   duration: number
-  step: (age: number, dt: number) => void
+  step: (age: number, dt: number) => boolean | void
   cleanup: () => void
 }
 
-export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputElement) {
+export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputElement, duel: ReturnType<typeof createDuel>) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' })
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(53, 1, 0.08, 65)
@@ -29,6 +32,12 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   camera.updateMatrixWorld()
   const target = new T.Vector3(s.target.x, s.target.y, s.target.z)
   const targetView = buildField(scene)
+  const wizard = createWizard(scene)
+  let duelMode = false
+  let cpuReaction = 0
+  let hitTargets: HitTarget[] = []
+  const pendingHits: DuelHit[] = []
+  const currentAim = () => duelMode ? wizard.aim() : target
   const particles = createParticles(scene)
   const art = createVisuals()
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -42,14 +51,14 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   const work = new T.Vector3()
   let lastDamageAt = -Infinity, summedDamage = 0, hitCount = 0, damageTimeout: ReturnType<typeof setTimeout>
 
-  function showDamage(amount: number, now: number) {
+  function showDamage(amount: number, now: number, hits = 1) {
     if (now - lastDamageAt > s.damageMergeMs) {
       summedDamage = 0
       hitCount = 0
     }
     lastDamageAt = now
     summedDamage += amount
-    hitCount++
+    hitCount += hits
     const value = Number(summedDamage.toFixed(1))
     damageLabel.value = hitCount === 1 ? `${value}` : `${value} · ${hitCount}発`
     damageLabel.hidden = false
@@ -73,22 +82,38 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       renderRatio = requestedRatio * 0.72
       renderer.setPixelRatio(renderRatio)
     }
+    const round = duel.state.round
+    hitTargets = duelMode && animations.length && duel.active(round) ? [{ id: 'cpu', spheres: wizard.hitSpheres() }] : []
     // Walk backwards so completed objects can be removed without moving
     // an unprocessed object past the current iteration.
     for (let i = animations.length - 1; i >= 0; i--) {
       const effect = animations[i]
       effect.age = Math.min(effect.duration, effect.age + dt)
-      effect.step(effect.age, dt)
-      if (effect.age >= effect.duration) {
+      const complete = effect.step(effect.age, dt)
+      if (complete || effect.age >= effect.duration) {
         animations.splice(i, 1)
         effect.cleanup()
       }
     }
+    if (pendingHits.length) {
+      const count = pendingHits.length
+      const damage = duel.hit(round, pendingHits, now)
+      pendingHits.length = 0
+      if (damage.cpu > 0) {
+        cpuReaction = 1
+        showDamage(damage.cpu, now, count)
+      }
+    }
     particles.step(dt)
     targetPulse = Math.max(0, targetPulse - dt * 2.6)
-    targetView.react(reduced.matches ? targetPulse * 0.45 : targetPulse, targetColor)
+    let falling = false
+    if (duelMode) {
+      cpuReaction = Math.max(0, cpuReaction - dt * 3.5)
+      falling = wizard.update(now / 1000, dt, reduced.matches ? cpuReaction * .4 : cpuReaction, duel.state.hp.cpu === 0, reduced.matches)
+    } else targetView.react(reduced.matches ? targetPulse * 0.45 : targetPulse, targetColor)
     renderer.render(scene, camera)
-    frame = animations.length || particles.active || targetPulse ? requestAnimationFrame(tick) : 0
+    frame = animations.length || particles.active || targetPulse || cpuReaction || falling ||
+      (duelMode && duel.state.phase === 'fighting' && !reduced.matches) ? requestAnimationFrame(tick) : 0
   }
 
   function animate(duration: number, step: Animation['step'], cleanup: () => void = () => {}) {
@@ -140,19 +165,19 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     }
   }
 
-  function impact(spell: BasicMagic, radius: number) {
+  function impact(spell: BasicMagic, radius: number, point = target) {
     const element = appearance(spell)
     targetPulse = 1
     targetColor = art.looks[element].color
     const now = performance.now()
-    showDamage(spell.combat.perShotPower, now)
+    if (!duelMode) showDamage(spell.combat.perShotPower, now)
     if (now - (lastImpact.get(element) ?? -Infinity) < 45) {
       // A simultaneous volley shares one large flash at the same target.
-      effectsAt(spell, target, 'impact', 0.34, true)
+      effectsAt(spell, point, 'impact', 0.34, true)
       return
     }
     lastImpact.set(element, now)
-    const impactPoint = target.clone().add(new T.Vector3(0, 0, 0.08))
+    const impactPoint = point.clone().add(new T.Vector3(0, 0, 0.08))
     const growth = Math.min(1.6, radius * 3 + spell.combat.attackRange)
     const material = art.looks[element].shell.clone()
     const flash = new T.Mesh(element === 'earth' ? art.gem : art.sphere, material)
@@ -252,32 +277,63 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   }
 
   function fireShot(spell: BasicMagic, start: T.Vector3, radius: number, laser: boolean) {
-    if (activeShots >= s.concurrentShots) return
+    if (activeShots >= s.concurrentShots || animations.length >= s.effectLimit) return
+    const round = duel.state.round
+    if (duelMode && !duel.active(round)) return
     const element = appearance(spell)
     const behavior = spell.behavior
     const visualRadius = Math.min(.29, radius * (.76 + spell.combat.attackRange * .55))
     const penetration = behavior?.aids.includes('penetration')
     const homing = behavior?.aids.includes('homing') ? behavior.homingTrajectory : null
-    const curve = makeFlight(start, target, behavior?.trajectory ?? homing, homing, radius)
-    const outbound = target.clone().sub(curve.getPoint(0.94)).normalize().multiplyScalar(s.penetrationDistance)
+    const aim = createAim(currentAim(), Boolean(homing) && !laser)
+    const destination = new T.Vector3(aim.snapshot.x, aim.snapshot.y, aim.snapshot.z)
+    const curve = makeFlight(start, destination, behavior?.trajectory ?? homing, homing, radius)
+    const outbound = destination.clone().sub(curve.getPoint(0.94)).normalize().multiplyScalar(s.penetrationDistance)
+    const blast = spell.form === 'burst' || behavior?.effects.some(effect => effect.kind === 'blast' && effect.trigger === 'impact')
+    const contact = createContact(Boolean(penetration), blast ? spell.combat.attackRange : 0)
+    const inRound = () => duelMode && duel.active(round)
+
+    function register(point: Point3, targets: Fighter[]) {
+      for (const target of targets) pendingHits.push({ target, damage: spell.combat.perShotPower })
+      impact(spell, visualRadius, new T.Vector3(point.x, point.y, point.z))
+    }
+
+    function finish(point: Point3) {
+      const burst = contact.finish(point, hitTargets)
+      if (burst) register(burst.point, burst.targets)
+    }
     emit(start, element, laser ? 5 : 6, 1.13, 0.4, -1.6, 0.19)
     if (laser) {
       const points = Array.from({ length: 21 }, (_, i) => flightPoint(curve, i / 20, radius))
       if (penetration) {
-        const behind = target.clone().add(outbound)
+        const behind = destination.clone().add(outbound)
         behind.y = Math.max(s.floorClearance + radius, behind.y)
         points.push(behind)
       }
+      const beamRadius = .037 + visualRadius * .23
+      let beamImpact: Point3 | undefined
+      if (inRound()) {
+        for (let i = 1; i < points.length; i++) {
+          const results = contact.sweep(points[i - 1], points[i], beamRadius, hitTargets)
+          for (const result of results) {
+            beamImpact ??= result.point
+            register(result.point, result.targets)
+            if (result.stop) points.splice(i, points.length - i, new T.Vector3(result.point.x, result.point.y, result.point.z))
+          }
+        }
+        finish(points.at(-1)!)
+      }
       const duration = spell.combat.durationSeconds
-      const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, 0.037 + visualRadius * 0.23, 6, false)
+      const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, beamRadius, 6, false)
       const material = art.looks[element].shell.clone()
       material.opacity = 0.95
       const beam = new T.Mesh(geometry, material)
       const thread = new T.Line(new T.BufferGeometry().setFromPoints(points), art.looks[accent(spell)].filaments)
       beam.add(thread)
-      const marker = penetration ? new T.Mesh(art.gem, art.looks[element].core) : undefined
+      const marker = penetration && (!duelMode || beamImpact) ? new T.Mesh(art.gem, art.looks[element].core) : undefined
+      const markerStart = beamImpact ? new T.Vector3(beamImpact.x, beamImpact.y, beamImpact.z) : destination
       if (marker) {
-        marker.position.copy(target)
+        marker.position.copy(markerStart)
         marker.scale.setScalar(visualRadius * 0.62)
         beam.add(marker)
       }
@@ -287,7 +343,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         material.opacity = 0.92 * (1 - age / duration) ** 0.65
         thread.visible = age < duration * 0.73
         if (marker) {
-          marker.position.copy(target).addScaledVector(outbound, age / duration)
+          marker.position.copy(markerStart).addScaledVector(outbound, age / duration)
           marker.position.y = Math.max(s.floorClearance + radius, marker.position.y)
           marker.scale.setScalar(visualRadius * 0.62 * (1 - age / duration))
         }
@@ -298,7 +354,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         material.dispose()
         activeShots--
       })
-      impact(spell, visualRadius)
+      if (!duelMode) impact(spell, visualRadius)
       return
     }
 
@@ -316,15 +372,34 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const tail = new T.Line(tailGeometry, art.looks[accent(spell)].filaments)
     tail.frustumCulled = false
     scene.add(tail)
-    let hit = false, nextSpark = 0
+    let hit = false, nextSpark = 0, previousAge = 0
+    const lastPoint = start.clone()
+    const sample = start.clone()
     activeShots++
-    animate(Math.min(travel + after, spell.combat.durationSeconds), (age, dt) => {
+    const lifetime = Math.min(travel + after, spell.combat.durationSeconds)
+    animate(lifetime, (age, dt) => {
+      const liveAim = currentAim()
       function positionAt(seconds: number, v: T.Vector3) {
-        if (seconds <= travel) return flightPoint(curve, seconds / travel, radius, v)
-        v.copy(target).addScaledVector(outbound, (seconds - travel) / after)
+        if (seconds <= travel) flightPoint(curve, seconds / travel, radius, v)
+        else v.copy(destination).addScaledVector(outbound, (seconds - travel) / after)
+        aim.steer(v, seconds / travel, liveAim)
         v.y = Math.max(s.floorClearance + radius, v.y)
         return v
       }
+      if (inRound()) {
+        // Sweep short pieces of the curved path even when a frame is delayed.
+        const steps = Math.max(1, Math.ceil((age - previousAge) / .04))
+        for (let i = 1; i <= steps; i++) {
+          positionAt(T.MathUtils.lerp(previousAge, age, i / steps), sample)
+          for (const result of contact.sweep(lastPoint, sample, radius, hitTargets)) {
+            register(result.point, result.targets)
+            if (result.stop) return true
+          }
+          lastPoint.copy(sample)
+        }
+        if (age >= lifetime) finish(lastPoint)
+      }
+      previousAge = age
       positionAt(age, group.position)
       if (age < travel) {
         positionAt(Math.min(travel, age + 0.025), work)
@@ -350,7 +425,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         emit(group.position, accent(spell), stage > 1 ? stage * 2 : mist ? 4 : 2, spray ? 0.62 : 0.37,
           base === 'fire' ? 0.44 : spray ? 0.22 : 0.03, base === 'water' && stage > 1 ? -3.4 : -0.75, spray ? 0.36 : 0.21)
       }
-      if (!hit && age >= travel) {
+      if (!duelMode && !hit && age >= travel) {
         hit = true
         impact(spell, visualRadius)
       }
@@ -400,6 +475,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   function cast(cast: Cast, arrival: PaperArrival) {
     const spells = cast.analysis?.magic.spells.filter(spell => spell.combat.activation.success) ?? []
     if (!spells.length) return
+    const round = duel.state.round
+    if (duelMode && !duel.cast(round)) return
     const width = Math.max(0.48, Math.min(1.38, arrival.width * camera.aspect * 4.7 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))))
     const offset = new T.Vector3(arrival.x * 2 - 1, 1 - arrival.y * 2, 0.32).unproject(camera)
       .sub(camera.position).normalize()
@@ -414,7 +491,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     }
     pulse(center, first, width * 0.39, 0.28)
     animate(s.sigilWindup, age => {
-      if (age < s.sigilWindup) return
+      if (age < s.sigilWindup || duelMode && !duel.active(round)) return
       const volleys = spells.slice(0, s.concurrentShots).flatMap(spell => {
         const behavior = spell.behavior
         const origin = spell.launch ? spellOrigin(center, spell.launch.position, width, arrival.aspect) : center
@@ -441,6 +518,37 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     })
   }
 
+  function placeDamageLabel() {
+    const anchor = currentAim().clone()
+    anchor.y += duelMode ? 1.07 : .62
+    anchor.project(camera)
+    damageLabel.style.left = `${(anchor.x + 1) * 50}%`
+    damageLabel.style.top = `${(1 - anchor.y) * 50}%`
+  }
+
+  function setMode(nextDuelMode: boolean) {
+    cancelAnimationFrame(frame)
+    frame = 0
+    for (const effect of animations.splice(0)) effect.cleanup()
+    pendingHits.length = 0
+    hitTargets = []
+    particles.clear()
+    targetPulse = cpuReaction = 0
+    lastImpact.clear()
+    lastDamageAt = -Infinity
+    clearTimeout(damageTimeout)
+    damageLabel.hidden = true
+    damageLabel.value = ''
+    duelMode = nextDuelMode
+    targetView.show(!duelMode)
+    targetView.react(0, targetColor)
+    wizard.reset()
+    wizard.root.visible = duelMode
+    placeDamageLabel()
+    renderer.render(scene, camera)
+    if (duelMode) wake()
+  }
+
   function resize(width: number, height: number, pixelRatio: number) {
     requestedRatio = Math.min(pixelRatio, 1.45)
     renderRatio = frameMs > 31 ? requestedRatio * 0.72 : requestedRatio
@@ -448,10 +556,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
-    const anchor = target.clone().add(new T.Vector3(0, .62, 0)).project(camera)
-    damageLabel.style.left = `${(anchor.x + 1) * 50}%`
-    damageLabel.style.top = `${(1 - anchor.y) * 50}%`
+    placeDamageLabel()
     renderer.render(scene, camera)
   }
-  return { resize, cast }
+  return { resize, cast, setMode }
 }

@@ -64,19 +64,21 @@ export function buildField(scene: T.Scene) {
     place(scene, peak, hills, (i - 5) * 5.8, height / 2 - 0.3, -31 - (i % 2) * 3, 6.3, height, 4.7)
   }
 
+  const targetStage = new T.Group()
+  scene.add(targetStage)
   const { z, y } = s.target
   const dais = new T.CylinderGeometry(1, 1.08, 1, 12)
-  place(scene, dais, rock, 0, 0.11, z - 0.15, 1.88, 0.22, 1.88)
-  place(scene, dais, trim, 0, 0.25, z - 0.15, 1.5, 0.13, 1.5)
-  const floorRing = place(scene, halo, inlay, 0, 0.33, z - 0.15, 1.27, 1.27, 1)
+  place(targetStage, dais, rock, 0, 0.11, z - 0.15, 1.88, 0.22, 1.88)
+  place(targetStage, dais, trim, 0, 0.25, z - 0.15, 1.5, 0.13, 1.5)
+  const floorRing = place(targetStage, halo, inlay, 0, 0.33, z - 0.15, 1.27, 1.27, 1)
   floorRing.rotation.x = -Math.PI / 2
   for (const x of [-0.61, 0.61]) {
-    place(scene, box, metal, x, 0.97, z - 0.48, 0.23, 1.4, 0.23)
+    place(targetStage, box, metal, x, 0.97, z - 0.48, 0.23, 1.4, 0.23)
   }
 
   const target = new T.Group()
   target.position.set(0, y, z - 0.31)
-  scene.add(target)
+  targetStage.add(target)
   const disk = new T.CylinderGeometry(1, 1, 1, 32)
   function targetDisk(radius: number, z: number, material: T.Material, thick = 0.028) {
     const board = place(target, disk, material, 0, 0, z, radius, thick, radius)
@@ -117,6 +119,7 @@ export function buildField(scene: T.Scene) {
     scene.add(instances)
   }
   return {
+    show(visible: boolean) { targetStage.visible = visible },
     react(remaining: number, color: T.Color) {
       center.emissive.copy(color)
       center.emissiveIntensity = 0.12 + remaining * 1.8

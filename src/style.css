@@ -220,3 +220,130 @@ canvas {
   padding: .2rem .36rem;
   white-space: nowrap;
 }
+
+.arena h1 {
+  padding-block: .45rem;
+}
+
+.mode-switch {
+  position: absolute;
+  z-index: 2;
+  top: 2.45rem;
+  left: 50%;
+  display: flex;
+  gap: .25rem;
+  transform: translateX(-50%);
+  padding: .19rem;
+  border: 1px solid #ccab805e;
+  border-radius: .4rem;
+  background: #211b2bdc;
+  white-space: nowrap;
+}
+
+.mode-switch button,
+.duel-actions button {
+  padding: .28rem .58rem;
+  border: 1px solid transparent;
+  border-radius: .24rem;
+  background: transparent;
+  color: #fff0d4;
+  font: inherit;
+  font-size: .8rem;
+  cursor: pointer;
+}
+
+.mode-switch button[aria-pressed="true"],
+.duel-actions button:first-child {
+  border-color: #b99161;
+  background: #574057;
+}
+
+.duel-hp {
+  position: absolute;
+  left: 50%;
+  width: min(67%, 15rem);
+  transform: translateX(-50%);
+  padding: .3rem .54rem .35rem;
+  border: 1px solid #dbc2a475;
+  border-radius: .32rem;
+  background: #21192ddf;
+  color: #fff1d6;
+  font: .79rem/1.3 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.duel-hp > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: .3rem;
+  margin-bottom: .22rem;
+}
+
+.enemy-hp { top: 5.05rem; }
+.player-hp { bottom: .48rem; }
+
+.hp-track {
+  height: .42rem;
+  overflow: hidden;
+  border-radius: .15rem;
+  background: #1b1428;
+}
+
+.hp-track span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scaleX(var(--hp, 1));
+  transform-origin: left;
+  transition: transform .25s ease-out;
+  background: linear-gradient(90deg, #d76d62, #f8bb83);
+}
+
+.player-hp .hp-track span {
+  background: linear-gradient(90deg, #66a996, #a6e0c2);
+}
+
+.duel-result {
+  position: absolute;
+  z-index: 2;
+  bottom: .48rem;
+  left: 50%;
+  width: min(88%, 19rem);
+  box-sizing: border-box;
+  transform: translateX(-50%);
+  padding: .48rem .54rem;
+  border: 1px solid #cfab71;
+  border-radius: .45rem;
+  background: #272033f2;
+  text-align: center;
+  box-shadow: 0 .4rem 1.3rem #1511227d;
+}
+
+.duel-result h2 {
+  margin: 0;
+  color: #ffdc99;
+  font: 700 1.33rem/1.15 Georgia, serif;
+  letter-spacing: .13em;
+}
+
+.duel-summary, .duel-actions {
+  display: flex;
+  justify-content: center;
+  gap: .35rem .7rem;
+}
+
+.duel-summary {
+  margin: .42rem 0;
+  font: .72rem/1.25 system-ui, sans-serif;
+}
+
+.duel-summary dd { margin: .12rem 0 0; color: #fff; }
+
+.duel-actions button {
+  border-color: #af8d6a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-track span { transition: none; }
+}

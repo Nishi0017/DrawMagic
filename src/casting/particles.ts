@@ -37,6 +37,11 @@ export function createParticles(scene: T.Scene) {
 
   return {
     get active() { return live.length > 0 },
+    clear() {
+      for (const particle of live) pool.push(particle)
+      live.length = 0
+      geometry.setDrawRange(0, 0)
+    },
     burst(origin: T.Vector3, color: T.Color, count: number, spread: number, lift: number,
       gravity: number, life: number, inward = false) {
       for (let i = 0; i < count && live.length < s.particleLimit; i++) {

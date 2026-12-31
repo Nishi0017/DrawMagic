@@ -3,6 +3,8 @@ import type { Cast } from './magic/analysis-queue.ts'
 import type { Sheet } from './parchment/sheet.ts'
 import { createArena } from './arena.ts'
 import { canvasSize } from './canvas-size.ts'
+import { createDuelHud } from './duel/hud.ts'
+import { createDuel } from './duel/state.ts'
 import { setupParchment } from './parchment/input.ts'
 import { setupRecognitionDebug } from './recognition/debug.ts'
 import './style.css'
@@ -10,12 +12,23 @@ import './recognition/debug.css'
 
 const arena = document.querySelector<HTMLCanvasElement>('#arena')!
 const arenaStatus = document.querySelector<HTMLParagraphElement>('#arena-status')!
+const game = document.querySelector<HTMLElement>('.game')!
+const modeLab = game.querySelector<HTMLButtonElement>('#mode-lab')!
+const modeDuel = game.querySelector<HTMLButtonElement>('#mode-duel')!
+const showDuel = createDuelHud(game)
+let inDuel = false
+let parchment: ReturnType<typeof setupParchment>
+const duel = createDuel(state => {
+  showDuel(state, inDuel)
+  parchment.setEnabled(!inDuel || state.phase === 'fighting')
+})
 
 let range: ReturnType<typeof createArena> | undefined
 try {
-  range = createArena(arena, document.querySelector<HTMLOutputElement>('#target-damage')!)
+  range = createArena(arena, document.querySelector<HTMLOutputElement>('#target-damage')!, duel)
 } catch {
   arenaStatus.hidden = false
+  modeDuel.disabled = true
 }
 
 function resizeArena() {
@@ -25,15 +38,43 @@ function resizeArena() {
   }
 }
 
-const observer = new ResizeObserver(resizeArena)
-observer.observe(arena)
+new ResizeObserver(resizeArena).observe(arena)
 window.addEventListener('resize', resizeArena)
-const game = document.querySelector<HTMLElement>('.game')!
-const sync = synchronizeCasts((cast, arrival) => range?.cast(cast, arrival))
-game.addEventListener('parchment:arrive', event => sync.arrive((event as CustomEvent<PaperArrival>).detail))
+const createSync = () => synchronizeCasts((cast, arrival) => range?.cast(cast, arrival))
+let sync = createSync()
+let sentSheets = new WeakSet<Sheet>()
+game.addEventListener('parchment:send', event => sentSheets.add((event as CustomEvent<Sheet>).detail))
+game.addEventListener('parchment:arrive', event => {
+  const arrival = (event as CustomEvent<PaperArrival>).detail
+  if (sentSheets.has(arrival.sheet)) sync.arrive(arrival)
+})
 game.addEventListener('magic:cast', event => {
   const cast = (event as CustomEvent<Cast & { sourceSheet: Sheet }>).detail
-  sync.accept(cast.sourceSheet, cast)
+  if (sentSheets.has(cast.sourceSheet)) sync.accept(cast.sourceSheet, cast)
 })
-const onSheetChange = setupRecognitionDebug(game)
-setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, onSheetChange)
+const recognition = setupRecognitionDebug(game)
+parchment = setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, recognition.update)
+
+function enterMode(nextDuel: boolean) {
+  inDuel = nextDuel
+  modeLab.setAttribute('aria-pressed', String(!inDuel))
+  modeDuel.setAttribute('aria-pressed', String(inDuel))
+  sentSheets = new WeakSet()
+  sync = createSync()
+  parchment.reset()
+  recognition.reset()
+  duel.prepare()
+  if (inDuel) duel.start(performance.now())
+  range?.setMode(inDuel)
+}
+
+modeLab.addEventListener('click', () => { if (inDuel) enterMode(false) })
+modeDuel.addEventListener('click', () => { if (!inDuel && range) enterMode(true) })
+game.querySelector('#duel-rematch')!.addEventListener('click', () => {
+  enterMode(true)
+  modeDuel.focus()
+})
+game.querySelector('#duel-return')!.addEventListener('click', () => {
+  enterMode(false)
+  modeLab.focus()
+})
