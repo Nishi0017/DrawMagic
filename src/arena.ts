@@ -20,7 +20,7 @@ interface Animation {
   cleanup: () => void
 }
 
-export function createArena(canvas: HTMLCanvasElement) {
+export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputElement) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' })
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(53, 1, 0.08, 65)
@@ -40,6 +40,22 @@ export function createArena(canvas: HTMLCanvasElement) {
   const lastImpact = new Map<Element, number>()
   const forward = camera.getWorldDirection(new T.Vector3())
   const work = new T.Vector3()
+  let lastDamageAt = -Infinity, summedDamage = 0, hitCount = 0, damageTimeout: ReturnType<typeof setTimeout>
+
+  function showDamage(amount: number, now: number) {
+    if (now - lastDamageAt > s.damageMergeMs) {
+      summedDamage = 0
+      hitCount = 0
+    }
+    lastDamageAt = now
+    summedDamage += amount
+    hitCount++
+    const value = Number(summedDamage.toFixed(1))
+    damageLabel.value = hitCount === 1 ? `${value}` : `${value} · ${hitCount}発`
+    damageLabel.hidden = false
+    clearTimeout(damageTimeout)
+    damageTimeout = setTimeout(() => { damageLabel.hidden = true }, s.damageVisibleMs)
+  }
 
   function wake() {
     if (!frame) {
@@ -129,6 +145,7 @@ export function createArena(canvas: HTMLCanvasElement) {
     targetPulse = 1
     targetColor = art.looks[element].color
     const now = performance.now()
+    showDamage(spell.combat.perShotPower, now)
     if (now - (lastImpact.get(element) ?? -Infinity) < 45) {
       // A simultaneous volley shares one large flash at the same target.
       effectsAt(spell, target, 'impact', 0.34, true)
@@ -136,7 +153,7 @@ export function createArena(canvas: HTMLCanvasElement) {
     }
     lastImpact.set(element, now)
     const impactPoint = target.clone().add(new T.Vector3(0, 0, 0.08))
-    const growth = Math.min(1.3, radius * 5)
+    const growth = Math.min(1.6, radius * 3 + spell.combat.attackRange)
     const material = art.looks[element].shell.clone()
     const flash = new T.Mesh(element === 'earth' ? art.gem : art.sphere, material)
     flash.position.copy(impactPoint)
@@ -216,12 +233,13 @@ export function createArena(canvas: HTMLCanvasElement) {
     shield.add(edge)
     scene.add(shield)
     effectsAt(spell, shield.position, 'deployment', 0.5)
-    const duration = s.barrierSeconds + (spell.behavior?.outer.circleLayers ?? 0) * 0.08
+    const duration = spell.combat.durationSeconds
+    const scale = Math.min(1.4, .62 + spell.combat.attackRange * .54)
     emit(shield.position, element, 16, 2.1, 0.35, 0, 0.32)
     animate(duration, age => {
       const enter = Math.min(1, age / 0.14)
       const fade = Math.min(1, (duration - age) / 0.28)
-      shield.scale.setScalar(0.08 + 0.92 * (1 - (1 - enter) ** 2))
+      shield.scale.setScalar(scale * (0.08 + 0.92 * (1 - (1 - enter) ** 2)))
       material.opacity = 0.23 * fade
       edge.scale.setScalar(0.96 * (0.72 + 0.28 * fade))
       edge.rotateZ(0.03)
@@ -237,6 +255,7 @@ export function createArena(canvas: HTMLCanvasElement) {
     if (activeShots >= s.concurrentShots) return
     const element = appearance(spell)
     const behavior = spell.behavior
+    const visualRadius = Math.min(.29, radius * (.76 + spell.combat.attackRange * .55))
     const penetration = behavior?.aids.includes('penetration')
     const homing = behavior?.aids.includes('homing') ? behavior.homingTrajectory : null
     const curve = makeFlight(start, target, behavior?.trajectory ?? homing, homing, radius)
@@ -249,8 +268,8 @@ export function createArena(canvas: HTMLCanvasElement) {
         behind.y = Math.max(s.floorClearance + radius, behind.y)
         points.push(behind)
       }
-      const duration = s.laserSeconds + (penetration ? 0.10 : 0)
-      const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, 0.037 + radius * 0.23, 6, false)
+      const duration = spell.combat.durationSeconds
+      const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, 0.037 + visualRadius * 0.23, 6, false)
       const material = art.looks[element].shell.clone()
       material.opacity = 0.95
       const beam = new T.Mesh(geometry, material)
@@ -259,7 +278,7 @@ export function createArena(canvas: HTMLCanvasElement) {
       const marker = penetration ? new T.Mesh(art.gem, art.looks[element].core) : undefined
       if (marker) {
         marker.position.copy(target)
-        marker.scale.setScalar(radius * 0.62)
+        marker.scale.setScalar(visualRadius * 0.62)
         beam.add(marker)
       }
       scene.add(beam)
@@ -270,7 +289,7 @@ export function createArena(canvas: HTMLCanvasElement) {
         if (marker) {
           marker.position.copy(target).addScaledVector(outbound, age / duration)
           marker.position.y = Math.max(s.floorClearance + radius, marker.position.y)
-          marker.scale.setScalar(radius * 0.62 * (1 - age / duration))
+          marker.scale.setScalar(visualRadius * 0.62 * (1 - age / duration))
         }
       }, () => {
         beam.removeFromParent()
@@ -279,18 +298,17 @@ export function createArena(canvas: HTMLCanvasElement) {
         material.dispose()
         activeShots--
       })
-      impact(spell, radius)
+      impact(spell, visualRadius)
       return
     }
 
     const stage = spell.evolution?.stage ?? 1
     const base = spell.evolution?.baseElement ?? element
     const { group, parts } = art.projectile(element, activeShots < 12 && frameMs < 26 && !reduced.matches, spell.evolution)
-    group.scale.setScalar(radius)
+    group.scale.setScalar(visualRadius)
     group.position.copy(start)
     scene.add(group)
-    const speed = behavior?.outer.bonuses.includes('speed') ? 0.8 : 1
-    const travel = s.flightSeconds * speed + (behavior?.trajectory?.normalizedLength ?? 0) * 0.025
+    const travel = curve.getLength() / spell.combat.projectileSpeed!
     const after = penetration ? 0.22 : 0
     const tailGeometry = new T.BufferGeometry()
     const tailPoints = new T.BufferAttribute(new Float32Array(27), 3).setUsage(T.DynamicDrawUsage)
@@ -300,7 +318,7 @@ export function createArena(canvas: HTMLCanvasElement) {
     scene.add(tail)
     let hit = false, nextSpark = 0
     activeShots++
-    animate(travel + after, (age, dt) => {
+    animate(Math.min(travel + after, spell.combat.durationSeconds), (age, dt) => {
       function positionAt(seconds: number, v: T.Vector3) {
         if (seconds <= travel) return flightPoint(curve, seconds / travel, radius, v)
         v.copy(target).addScaledVector(outbound, (seconds - travel) / after)
@@ -334,7 +352,7 @@ export function createArena(canvas: HTMLCanvasElement) {
       }
       if (!hit && age >= travel) {
         hit = true
-        impact(spell, radius)
+        impact(spell, visualRadius)
       }
     }, () => {
       group.removeFromParent()
@@ -345,14 +363,16 @@ export function createArena(canvas: HTMLCanvasElement) {
   }
   const modelForward = new T.Vector3(0, 0, -1)
 
-  function makeSigil(cast: Cast, arrival: PaperArrival, center: T.Vector3, width: number, element: Element) {
+  function makeSigil(cast: Cast, strokes: Set<number>, arrival: PaperArrival, center: T.Vector3, width: number, element: Element) {
     if (activeSigils >= s.sigilLimit) return
     const ink = document.createElement('canvas')
     ink.width = Math.round(Math.min(512, 512 * arrival.aspect))
     ink.height = Math.max(1, Math.round(ink.width / arrival.aspect))
     const ctx = ink.getContext('2d')!
     const size = { width: ink.width, height: ink.height }
-    for (const stroke of cast.sheet.strokes) paintInk(ctx, cast.sheet, size, stroke.points, 0, true, true)
+    for (const stroke of cast.sheet.strokes) {
+      if (strokes.has(stroke.id)) paintInk(ctx, cast.sheet, size, stroke.points, 0, true, true)
+    }
     const texture = new T.CanvasTexture(ink)
     texture.colorSpace = T.SRGBColorSpace
     const material = new T.MeshBasicMaterial({
@@ -378,7 +398,7 @@ export function createArena(canvas: HTMLCanvasElement) {
   }
 
   function cast(cast: Cast, arrival: PaperArrival) {
-    const spells = cast.analysis?.magic.spells ?? []
+    const spells = cast.analysis?.magic.spells.filter(spell => spell.combat.activation.success) ?? []
     if (!spells.length) return
     const width = Math.max(0.48, Math.min(1.38, arrival.width * camera.aspect * 4.7 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))))
     const offset = new T.Vector3(arrival.x * 2 - 1, 1 - arrival.y * 2, 0.32).unproject(camera)
@@ -386,7 +406,7 @@ export function createArena(canvas: HTMLCanvasElement) {
     const center = camera.position.clone().addScaledVector(offset, 2.35 / Math.max(0.2, forward.dot(offset)))
     const first = appearance(spells[0])
     arrival.color = palette[first].hue
-    makeSigil(cast, arrival, center, width, first)
+    makeSigil(cast, new Set(spells.flatMap(spell => spell.usedStrokeIds)), arrival, center, width, first)
     // Start the handoff with a short paper-sized flash and a shower of ink light.
     for (let i = 0; i < 5; i++) {
       work.copy(center).add(new T.Vector3((i - 2) * width * 0.19, ((i % 2) - 0.5) * width / arrival.aspect * 0.6, 0.04))
@@ -398,12 +418,12 @@ export function createArena(canvas: HTMLCanvasElement) {
       const volleys = spells.slice(0, s.concurrentShots).flatMap(spell => {
         const behavior = spell.behavior
         const origin = spell.launch ? spellOrigin(center, spell.launch.position, width, arrival.aspect) : center
-        if (behavior?.delivery === 'barrier' || spell.form === 'barrier' || spell.form === 'ward') {
+        if (spell.combat.delivery === 'barrier') {
           wall(spell, origin)
           return []
         }
         return [{
-          spell, origin, laser: behavior?.delivery === 'laser' || spell.form === 'beam',
+          spell, origin, laser: spell.combat.delivery === 'laser',
           shots: behavior?.shots ?? [{ position: { x: 0, y: 0 }, relativeSize: null }],
           scale: (1 + (behavior?.outer.circleLayers ?? 0) * .17) *
             (1 + ((spell.evolution?.stage ?? 1) - 1) * .18) * (spell.launch?.sizeScale ?? 1),
@@ -428,6 +448,9 @@ export function createArena(canvas: HTMLCanvasElement) {
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
+    const anchor = target.clone().add(new T.Vector3(0, .62, 0)).project(camera)
+    damageLabel.style.left = `${(anchor.x + 1) * 50}%`
+    damageLabel.style.top = `${(1 - anchor.y) * 50}%`
     renderer.render(scene, camera)
   }
   return { resize, cast }

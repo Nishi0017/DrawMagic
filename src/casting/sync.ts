@@ -1,3 +1,4 @@
+import type { PaperActivation } from '../magic/combat.ts'
 import type { Cast } from '../magic/analysis-queue.ts'
 import type { Sheet } from '../parchment/sheet.ts'
 
@@ -9,6 +10,7 @@ export interface PaperArrival {
   aspect: number
   waiting: boolean
   color?: string
+  activation?: PaperActivation
 }
 
 export function synchronizeCasts(launch: (cast: Cast, arrival: PaperArrival) => void) {
@@ -25,6 +27,8 @@ export function synchronizeCasts(launch: (cast: Cast, arrival: PaperArrival) => 
     if (entry.cast && entry.arrival) {
       entry.played = true
       entry.arrival.waiting = false
+      const activation = entry.cast.analysis?.magic.activation
+      if (activation) entry.arrival.activation = activation
       launch(entry.cast, entry.arrival)
       delete entry.cast
       delete entry.arrival

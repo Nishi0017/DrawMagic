@@ -2,6 +2,7 @@ import type { MagicEvaluation } from '../evaluation/evaluate.ts'
 import type { Sheet } from '../parchment/sheet.ts'
 import type { Shape } from '../recognition/recognize.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
+import { calculateCombat, type CombatStats } from './combat.ts'
 import { resolveBehaviors, type MagicBehavior, type Rejection } from './behavior.ts'
 import { elementalMagic, elementForKind, evolvedMagic, fusionMagic, neutralMagic, type Element, type Form } from './definitions.ts'
 import { resolveEvolution, type EvolutionDecision } from './evolution.ts'
@@ -27,6 +28,7 @@ export interface BasicMagic {
   reason: MagicReason
   fusion?: FusionDecision
   evolution?: EvolutionDecision
+  combat: CombatStats
   launch?: { position: { x: number; y: number }; sizeScale: number }
 }
 
@@ -52,7 +54,7 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
   const used = new Set<string>()
   const borderIds = new Set<string>()
   const accuracy = new Map(evaluation.shapes.map(score => [score.shapeId, score.accuracy]))
-  const spells: BasicMagic[] = []
+  const spells: Omit<BasicMagic, 'combat'>[] = []
 
   function add(mark: Shape, element: Element, definition: { name: string; form: Form }, reason: MagicReason, group?: Shape[], fusion?: FusionDecision, same?: EvolutionDecision) {
     const behavior = resolved.behavior.get(mark.id)
@@ -132,8 +134,30 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
     ...resolved.reasons.filter(item => !used.has(item.shapeId)),
     ...unusedShapeIds.filter(id => !rejected.has(id)).map(shapeId => ({ shapeId, reason: 'no-applicable-role' as const })),
   ]
+  const result = calculateCombat(spells.map(spell => {
+    const primaryIds = spell.fusion?.shapeIds ?? spell.evolution?.sourceShapeIds ?? [spell.reason.markId]
+    const relevant = spell.shapeIds.filter(id => !spell.evolution?.tracedShapeIds.includes(id))
+    const scores = relevant.flatMap(id => {
+      const score = accuracy.get(id)
+      return score === undefined ? [] : [score]
+    })
+    const ownsPaper = relevant.length === shapes.length
+    const componentAccuracy = scores.length ? scores.reduce((sum, value) => sum + value, 0) / scores.length : null
+    const normalizedSpan = Math.max(...primaryIds.map(id => span(shapeById.get(id)!))) / Math.min(sheet.width, sheet.height)
+    return {
+      ...spell,
+      accuracy: ownsPaper ? evaluation.accuracy : componentAccuracy,
+      normalizedSpan,
+      complexity: evaluation.complexity * relevant.length / Math.max(1, shapes.length),
+      concentrationCount: spell.evolution?.concentration ? spell.evolution.effectiveCount : 1,
+      extraWeights: spell.evolution?.diminishing.weights,
+    }
+  }), sheet.strokes.length > 0)
+
   return {
-    spells,
+    spells: spells.map((spell, i): BasicMagic => ({ ...spell, combat: result.stats[i] })),
+    activation: result.activation,
+    paperOutput: result.paperOutput,
     fusionDecisions: decisions,
     evolutionDecisions: evolution.decisions,
     unusedReasons,

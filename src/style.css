@@ -202,3 +202,21 @@ canvas {
 .paper-flight {
   filter: drop-shadow(0 6px 6px #28112277) drop-shadow(0 0 10px var(--flight-light, transparent));
 }
+
+
+.paper-flight.is-failed {
+  filter: grayscale(1) brightness(.64) drop-shadow(0 6px 6px #18162277);
+}
+
+#target-damage {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  font: bold clamp(.9rem, 3vw, 1.2rem) / 1.1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #fff1c7;
+  background: #211829df;
+  border-radius: .25rem;
+  padding: .2rem .36rem;
+  white-space: nowrap;
+}

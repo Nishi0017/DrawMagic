@@ -5,6 +5,7 @@ import type { Shape } from './recognize.ts'
 import type { ShapeKind } from './classify.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
 import type { Point } from './geometry.ts'
+import { combatSettings } from '../magic/combat-settings.ts'
 import { createAnalysisQueue } from '../magic/analysis-queue.ts'
 import { elementNames, formNames } from '../magic/definitions.ts'
 import { aidNames, bonusNames, deliveryNames, effectNames, magicPreview, rejectionNames, routeNames } from '../magic/preview.ts'
@@ -30,6 +31,15 @@ const fusionEvidence = {
   'open-overlap': '開いた筆跡の部分的な重複',
   'slight-contact': '接触または浅い重なり',
 }
+const combatModifiers = {
+  accuracy: '精度', size: '大きさ', complexity: '複雑度', border: '外周',
+  concentration: '魔力集中', evolution: '進化', diminishing: '逓減加算',
+  delivery: '形態', aids: '補助効果', powerCap: '単発上限',
+}
+const castResults = { success: '成功', partial: '一部のみ成功', failed: '失敗', blank: '白紙' }
+const castReasons = { 'blank-paper': '白紙', 'no-spells': '魔法なし', 'all-spells-failed': '有効な魔法なし' }
+const spellFailureReasons = { 'low-accuracy': `描画精度が${combatSettings.failureThreshold}点未満`, unscored: '描画精度なし' }
+
 const evolutionResults = { evolution: '属性進化', concentration: '魔力集中', independent: '独立' }
 const evolutionReasons = { tracing: 'なぞり描き', containment: '完全包含', overlap: '十分な重なり', 'slight-contact': '軽微な接触' }
 const evolutionExclusions = {
@@ -346,6 +356,11 @@ export function setupRecognitionDebug(game: HTMLElement) {
         rows.push(rowText(pending, ''))
         return
       }
+      const { activation, paperOutput } = result.magic
+      const format = (value: number) => value.toFixed(2)
+      rows.push(rowText('発動判定', [castResults[activation.result], activation.reason ? castReasons[activation.reason] : '',
+        `成功 ${activation.successCount}・失敗 ${activation.failedCount}`].filter(Boolean).join(' · ')))
+      rows.push(rowText('羊皮紙の最大合計威力', `${format(paperOutput.maxTotalPower)} · 上限 ${format(paperOutput.limit)}`))
       const labelById = new Map(result.shapes.map(shape => [shape.id, `#${shape.order + 1} ${names[shape.kind]}`]))
       const labels = (ids: string[]) => ids.map(id => labelById.get(id) ?? id).join('、') || 'なし'
       for (const spell of result.magic.spells) {
@@ -384,6 +399,17 @@ export function setupRecognitionDebug(game: HTMLElement) {
           const { position, sizeScale } = spell.launch
           rows.push(rowText('独立発射の位置・サイズ', `(${position.x.toFixed(2)}, ${position.y.toFixed(2)}) · ×${sizeScale.toFixed(2)}`))
         }
+        const combat = spell.combat
+        rows.push(
+          rowText('発動・精度', `${combat.activation.reason ? spellFailureReasons[combat.activation.reason] : '成功'} · ${combat.accuracy ?? '—'}点 (${combat.rank ?? '—'})`),
+          rowText('基礎威力 → 最終威力', `${combat.basePower} → ${format(combat.finalPower)}`),
+          rowText('命中威力', `${combat.shotCount}発 · 1発 ${format(combat.perShotPower)} · 最大 ${format(combat.maxTotalPower)}`),
+          rowText('弾速・攻撃範囲・持続', `${combat.projectileSpeed === null ? '—' : format(combat.projectileSpeed)} · ${format(combat.attackRange)} · ${format(combat.durationSeconds)}秒`),
+          rowText('障壁耐久・硬直', `${combat.barrierDurability === null ? '—' : format(combat.barrierDurability)} · ${combat.hitStun.canStagger ? combat.hitStun.seconds + '秒' : 'なし'}`),
+          rowText('威力補正', Object.entries(combatModifiers).map(([key, label]) =>
+            label + ' ×' + format(combat.modifiers[key as keyof typeof combatModifiers]))
+            .concat('紙の総出力 ×' + format(combat.paperMultiplier)).join('、')),
+        )
         if (behavior) {
           const effects = behavior.effects.map(effect =>
             `${effect.trigger === 'impact' ? '着弾時' : '配置時'}に${effectNames[effect.kind]}`)
@@ -459,7 +485,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
     const lastCast = queue.latestCast
     if (!draft && lastCast?.status !== 'ready') return
     const blob = new Blob([JSON.stringify({
-      schemaVersion: 8, sheet: draft ? sheet : null, ...draft, lastCast,
+      schemaVersion: 9, sheet: draft ? sheet : null, ...draft, lastCast,
     }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
