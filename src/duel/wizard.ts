@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type { CpuView } from './cpu.ts'
 import type { HitSphere } from './collision.ts'
 
 const body: HitSphere[] = [
@@ -80,10 +81,32 @@ export function createWizard(scene: T.Scene, z = -5.0) {
   staff.rotation.set(.19, 0, -.34)
   mesh(staff, rod, leather, 0, .065, 0, .036, 1.56, .036)
   mesh(staff, rod, bronze, 0, .80, 0, .062, .125, .062)
-  mesh(staff, gem, crystal, 0, .955, 0, .123, .179, .123)
+  const crystalTip = mesh(staff, gem, crystal, 0, .955, 0, .123, .179, .123)
 
   const aim = new T.Vector3()
+  const light = new T.Mesh(gem, new T.MeshBasicMaterial({
+    color: '#b9f7d9', transparent: true, opacity: .61, blending: T.AdditiveBlending,
+    depthWrite: false, toneMapped: false,
+  }))
+  light.visible = false
+  crystalTip.add(light)
   let fall = 0
+  function casting(view: CpuView | undefined, reduced: boolean) {
+    const arm = arms[1]
+    const phase = view?.phase
+    const progress = view?.progress ?? 0
+    const raise = phase === 'prepare' ? progress
+      : phase === 'draw' || phase === 'analyze' || phase === 'charge' ? 1
+        : phase === 'release' || phase === 'failed' ? 1 - progress : 0
+    const swing = phase === 'release' && !reduced ? Math.sin(progress * Math.PI) : 0
+    arm.rotation.x = -.22 - .92 * raise - .55 * swing
+    arm.rotation.z = .28 + .38 * raise + .35 * swing
+    arm.rotation.y = phase === 'draw' && !reduced ? .15 * Math.sin(progress * Math.PI * 6) : 0
+    const charge = phase === 'charge' ? 1 + progress : raise * .72
+    crystal.emissiveIntensity = .56 + charge * 1.42
+    light.visible = raise > 0 && phase !== 'failed'
+    light.scale.setScalar(1.04 + .48 * charge)
+  }
   return {
     root,
     aim() { return aim.set(root.position.x, root.position.y + 1.18, root.position.z) },
@@ -97,7 +120,9 @@ export function createWizard(scene: T.Scene, z = -5.0) {
       pivot.position.set(0, 0, 0)
       torso.rotation.set(0, 0, 0)
       torso.position.y = 1
+      casting(undefined, false)
     },
+    casting,
     update(time: number, dt: number, hit: number, defeated: boolean, reduced: boolean) {
       if (defeated) {
         fall = reduced ? 1 : Math.min(1, fall + dt / defeatSeconds)

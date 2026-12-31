@@ -45,13 +45,16 @@
           <dl class="duel-summary">
             <div><dt>決闘時間</dt><dd id="duel-time"></dd></div>
             <div><dt>総与ダメージ</dt><dd id="duel-damage"></dd></div>
-            <div><dt>発動回数</dt><dd id="duel-casts"></dd></div>
+            <div><dt>自分の発動</dt><dd id="duel-casts"></dd></div>
+            <div><dt>CPU発動</dt><dd id="cpu-casts"></dd></div>
           </dl>
           <div class="duel-actions">
             <button id="duel-rematch" type="button">再戦</button>
             <button id="duel-return" type="button">魔法実験室に戻る</button>
           </div>
         </section>
+        <div id="player-hit" aria-hidden="true" hidden></div>
+        <output id="player-damage" aria-label="被ダメージ" aria-live="off" hidden></output>
         <p id="arena-status" role="status" hidden>この環境では3D画面を表示できません。</p>
       </section>
       <section class="parchment" aria-label="羊皮紙">

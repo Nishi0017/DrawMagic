@@ -17,6 +17,8 @@ export function createDuelHud(game: HTMLElement) {
   const damage = result.querySelector<HTMLElement>('#duel-damage')!
   const casts = result.querySelector<HTMLElement>('#duel-casts')!
 
+  const cpuCasts = result.querySelector<HTMLElement>('#cpu-casts')!
+
   return (state: DuelState, visible: boolean) => {
     enemy.hidden = !visible
     const final = visible && state.endedAt !== null && state.startedAt !== null
@@ -37,6 +39,7 @@ export function createDuelHud(game: HTMLElement) {
       time.textContent = `${((state.endedAt! - state.startedAt!) / 1000).toFixed(1)}秒`
       damage.textContent = String(Number(state.damageDealt.toFixed(1)))
       casts.textContent = `${state.casts}回`
+      cpuCasts.textContent = `${state.cpuCasts}回`
       if (opened) outcome.focus()
     }
   }
