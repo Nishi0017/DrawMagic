@@ -1,0 +1,42 @@
+import type { Element, EvolvedElement } from './definitions.ts'
+
+export const combatSettings = {
+  duelHp: 300,
+  base: {
+    neutral: { power: 8, speed: 18 },
+    fire: { power: 20, speed: 18 },
+    water: { power: 16, speed: 17 },
+    wind: { power: 12, speed: 22 },
+    earth: { power: 28, speed: 15 },
+    steam: { power: 25, speed: 17 },
+    lightning: { power: 32, speed: 22 },
+    lava: { power: 40, speed: 14 },
+    ice: { power: 25, speed: 17 },
+    plant: { power: 22, speed: 16 },
+    sand: { power: 30, speed: 18 },
+  } satisfies Record<Exclude<Element, EvolvedElement>, { power: number; speed: number }>,
+  accuracy: { S: 1.30, A: 1.20, B: 1.10, C: 1.00, D: .90, E: .80 },
+  failureThreshold: 15,
+  size: { minimumSpan: .12, maximumSpan: .62, power: [.85, 1.15], speed: [1.22, .78], range: [.28, .68] },
+  complexityBonus: .14,
+  circlePower: [1, 1.12, 1.21, 1.27],
+  concentrationBonus: [0, .12, .19, .23],
+  speedBorder: 1.25,
+  evolution: { factors: [1, 1.5, 2], extraWeightPower: .24, maximumExtraPower: .24 },
+  delivery: {
+    projectile: { power: 1, range: 1, duration: 2.2 },
+    laser: { power: .90, range: .66, duration: .27 },
+    barrier: { power: 1, range: 1.65, duration: 1.25 },
+  },
+  effects: {
+    blast: { power: 1.10, range: .24 },
+    suction: { power: 1.04, range: .12 },
+    homing: { power: .95, range: 0 },
+    penetration: { power: 1.06, range: 0 },
+  },
+  barrier: { durabilityFactor: 2.7, minimumDurability: 12, durationPerRing: .08 },
+  penetratingLaserExtraSeconds: .10,
+  maximumSingleMultiplier: 3.6,
+  paper: { absolutePowerLimit: 180, strongestShotMultiplier: 4 },
+  stagger: { minDamage: 15, seconds: .20 },
+} as const

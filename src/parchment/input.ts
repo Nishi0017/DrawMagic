@@ -22,6 +22,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   const grain = makeGrain()
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let sheet: Sheet | undefined
+  let latestSent: Sheet | undefined
   let firstTime = 0
   let nextId = 0
   let gesture: Gesture | undefined
@@ -104,6 +105,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   function sendPaper(distance: number) {
     if (!sheet?.strokes.length) return
     const sentSheet = sheet
+    latestSent = sentSheet
     const overlay = peelView ?? newOverlay()
     const source = document.createElement('canvas')
     source.width = paper.width
@@ -136,6 +138,8 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     paintLift(overlay, source, initial)
     const start = performance.now()
     let arrival: PaperArrival | undefined
+    let arrivedAt = 0
+    let failureShown = false
     let waited = 0
     let previous = start
     function animate(now: number) {
@@ -143,9 +147,12 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
         waited += Math.min(liftSettings.maxMagicWaitMs - waited, now - previous)
       }
       previous = now
-      const elapsed = Math.max(0, now - start - waited)
+      let elapsed = arrival ? travel + Math.max(0, now - arrivedAt - waited) : Math.max(0, now - start)
       if (!arrival && elapsed >= travel) {
-        paintLift(overlay, source, flightPose(initial, boundary, target, size.width, travel, reduced), litInk)
+        // Keep the arrival and fade visible even when a frame stalls during travel.
+        arrivedAt = now
+        elapsed = travel
+        paintLift(overlay, source, flightPose(initial, boundary, target, size.width, travel, reduced))
         const rect = overlay.getBoundingClientRect()
         const view = arena.getBoundingClientRect()
         arrival = {
@@ -158,12 +165,19 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
         }
         panel.dispatchEvent(new CustomEvent('parchment:arrive', { bubbles: true, detail: arrival }))
       }
-      if (arrival?.color) overlay.style.setProperty('--flight-light', arrival.color)
+      const outcome = arrival?.activation?.result
+      const lit = outcome === 'success' || outcome === 'partial'
+      if (lit && arrival?.color) overlay.style.setProperty('--flight-light', arrival.color)
+      if (!failureShown && outcome === 'failed') {
+        failureShown = true
+        overlay.classList.add('is-failed')
+        if (latestSent === sentSheet && !sheet) status.textContent = '発動失敗。次の白紙に描けます。'
+      }
       if (elapsed >= travel + hold + fade) {
         overlay.remove()
         return
       }
-      paintLift(overlay, source, flightPose(initial, boundary, target, size.width, elapsed, reduced), litInk)
+      paintLift(overlay, source, flightPose(initial, boundary, target, size.width, elapsed, reduced), lit ? litInk : undefined)
       requestAnimationFrame(animate)
     }
     requestAnimationFrame(animate)
