@@ -79,11 +79,6 @@ export function setupRecognitionDebug(game: HTMLElement) {
   const ctx = overlay.getContext('2d')!
   const updateGlow = setupElementGlow(game.querySelector<HTMLElement>('.paper-bed')!)
   let worker: Worker | undefined
-  try {
-    worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
-  } catch {
-    // The parchment still works if the browser or site blocks workers.
-  }
   let sheet: Sheet | undefined
   let shapes: Shape[] = []
   let structure: RelationAnalysis | undefined
@@ -454,14 +449,26 @@ export function setupRecognitionDebug(game: HTMLElement) {
     return rows
   }
 
-  if (worker) {
-    worker.onmessage = ({ data }: MessageEvent<AnalysisResult>) => queue.receive(data)
-    worker.onerror = () => {
-      worker?.terminate()
-      worker = undefined
+  function restartWorker() {
+    worker?.terminate()
+    worker = undefined
+    try {
+      const next = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+      worker = next
+      next.onmessage = ({ data }: MessageEvent<AnalysisResult>) => {
+        if (worker === next) queue.receive(data)
+      }
+      next.onerror = () => {
+        if (worker !== next) return
+        next.terminate()
+        worker = undefined
+        queue.fail()
+      }
+    } catch {
       queue.fail()
     }
-  } else queue.fail()
+  }
+  restartWorker()
   game.addEventListener('parchment:send', event => {
     sheet = undefined
     updateGlow(undefined, undefined, false)
@@ -496,8 +503,15 @@ export function setupRecognitionDebug(game: HTMLElement) {
   })
   new ResizeObserver(redraw).observe(overlay)
 
-  return (updated?: Sheet) => {
-    sheet = updated
-    queue.update(updated)
+  return {
+    update(updated?: Sheet) {
+      sheet = updated
+      queue.update(updated)
+    },
+    reset() {
+      sheet = undefined
+      queue.reset()
+      restartWorker()
+    },
   }
 }
