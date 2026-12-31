@@ -13,12 +13,14 @@ import { opponentOf, type createDuel, type DuelHit, type Fighter } from './duel/
 import { createCpu } from './duel/cpu.ts'
 import { createCpuVisuals } from './duel/cpu-visuals.ts'
 import { createDuelClock } from './duel/clock.ts'
+import type { InkActivity } from './parchment/input.ts'
 import type { AnalysisResult } from './recognition/protocol.ts'
 import { createWizard } from './duel/wizard.ts'
 import type { PaperArrival } from './casting/sync.ts'
 
 const appearance = (spell: BasicMagic) => spell.fusion?.primary ?? spell.element
 const accent = (spell: BasicMagic) => spell.fusion?.secondary ?? spell.element
+const timingLabels = { drawing: '描画中', grace: '猶予中', recovering: '回復中', normal: '通常状態' }
 
 interface Animation {
   age: number
@@ -40,6 +42,10 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   let duelMode = false
   let cpuReaction = 0
   const clock = createDuelClock()
+  const arena = canvas.parentElement!
+  const slowTint = arena.querySelector<HTMLElement>('#drawing-slow')!
+  const timing = arena.querySelector<HTMLOutputElement>('#duel-timing')!
+  const waitingCasts: { cast: Cast; arrival: PaperArrival }[] = []
   const cpuVisuals = createCpuVisuals(scene)
   const playerPosition = new T.Vector3(s.camera.x, 1.52, s.camera.z - 1.46)
   const hitTargets: Record<Fighter, HitTarget[]> = { cpu: [], player: [] }
@@ -99,6 +105,15 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     }
   }
 
+  function updateTiming() {
+    const { rate, spent, phase, realSeconds, gameSeconds } = clock.view
+    const strength = String(Math.round((1 - rate) * 100) / 100)
+    if (slowTint.style.opacity !== strength) slowTint.style.opacity = strength
+    if (timing.hidden || timing.parentElement!.hidden) return
+    const line = `${timingLabels[phase]} · 速度 ${rate.toFixed(2)}倍 · スロー経過 ${spent.toFixed(2)}秒 · 実時間 ${realSeconds.toFixed(2)}秒 · ゲーム内 ${gameSeconds.toFixed(2)}秒`
+    if (timing.value !== line) timing.value = line
+  }
+
   function tick(now: number) {
     if (duelMode && document.hidden) {
       frame = 0
@@ -109,6 +124,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const round = duel.state.round
     const fighting = duelMode && duel.active(round)
     const dt = fighting ? clock.tick(now) : Math.min(.20, elapsed)
+    const gameMs = clock.seconds * 1000
     frameMs += (Math.min(80, elapsed * 1000) - frameMs) * 0.075
     previous = now
     if (frameMs > 31 && renderRatio > requestedRatio * 0.72) {
@@ -131,10 +147,12 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         effect.cleanup()
       }
     }
-    if (fighting) cpu.step(dt)
+    if (fighting) {
+      cpu.step(dt)
+      for (const entry of waitingCasts.splice(0)) cast(entry.cast, entry.arrival)
+    }
     if (pendingHits.length) {
       const cpuHits = pendingHits.filter(hit => hit.target === 'cpu').length
-      const gameMs = clock.seconds * 1000
       const damage = duel.hit(round, pendingHits, gameMs)
       pendingHits.length = 0
       if (damage.cpu > 0) {
@@ -142,8 +160,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         showDamage(damage.cpu, now, cpuHits)
       }
       if (damage.player > 0) {
-        if (gameMs - lastPlayerDamageAt > s.damageMergeMs) received = 0
-        lastPlayerDamageAt = gameMs
+        if (now - lastPlayerDamageAt > s.damageMergeMs) received = 0
+        lastPlayerDamageAt = now
         received += damage.player
         playerDamageLabel.value = `−${Number(received.toFixed(1))}`
         playerDamageLabel.hidden = false
@@ -151,6 +169,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         redFor = .23
       }
       if (!duel.active(round)) {
+        clock.finish()
         stopCpu()
         clearEffects()
       }
@@ -159,14 +178,14 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     particles.step(visualDt)
     const shake = reduced.matches ? 0 : redFor * .18
     if (shake) {
-      camera.position.x = s.camera.x + Math.sin(now / 22) * shake
-      camera.position.y = s.camera.y + Math.cos(now / 17) * shake * .45
+      camera.position.x = s.camera.x + Math.sin(gameMs / 22) * shake
+      camera.position.y = s.camera.y + Math.cos(gameMs / 17) * shake * .45
     }
     playerFlash.hidden = redFor <= 0
     playerFlash.style.opacity = String(Math.min(1, redFor / .15))
     playerDamageLabel.hidden = playerDamageFor <= 0
     redFor = Math.max(0, redFor - visualDt)
-    playerDamageFor = Math.max(0, playerDamageFor - visualDt)
+    playerDamageFor = Math.max(0, playerDamageFor - elapsed)
     targetPulse = Math.max(0, targetPulse - dt * 2.6)
     let falling = false
     if (duelMode) {
@@ -174,7 +193,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       const view = cpu.view
       wizard.casting(view, reduced.matches)
       cpuVisuals.update(view, wizard.root, camera)
-      const arena = canvas.parentElement!
+      updateTiming()
       if (arena.dataset.cpuPhase !== view.phase) arena.dataset.cpuPhase = view.phase
       falling = wizard.update(clock.seconds, visualDt, reduced.matches ? cpuReaction * .4 : cpuReaction, duel.state.hp.cpu === 0, reduced.matches)
     } else targetView.react(reduced.matches ? targetPulse * 0.45 : targetPulse, targetColor)
@@ -216,7 +235,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       const t = age / duration
       ring.scale.setScalar(0.06 + size * (inward ? 1 - t : 1 - (1 - t) ** 2))
       material.opacity = 0.58 * (1 - t)
-      if (inward) ring.rotateZ(0.09)
+      if (inward) ring.rotation.z = age * 5.4
     }, () => {
       ring.removeFromParent()
       material.dispose()
@@ -241,7 +260,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const element = appearance(spell)
     targetPulse = 1
     targetColor = art.looks[element].color
-    const now = performance.now()
+    const now = duelMode ? clock.seconds * 1000 : performance.now()
     if (!duelMode) showDamage(spell.combat.perShotPower, now)
     if (now - (lastImpact.get(element) ?? -Infinity) < 45) {
       // A simultaneous volley shares one large flash at the same target.
@@ -339,7 +358,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       shield.scale.setScalar(scale * (0.08 + 0.92 * (1 - (1 - enter) ** 2)))
       material.opacity = 0.23 * fade
       edge.scale.setScalar(0.96 * (0.72 + 0.28 * fade))
-      edge.rotateZ(0.03)
+      edge.rotation.z = age * 1.8
     }, () => {
       shield.removeFromParent()
       material.dispose()
@@ -546,6 +565,10 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   }
 
   function cast(cast: Cast, arrival: PaperArrival) {
+    if (duelMode && document.hidden) {
+      if (duel.state.phase === 'fighting') waitingCasts.push({ cast, arrival })
+      return
+    }
     const spells = cast.analysis?.magic.spells.filter(spell => spell.combat.activation.success) ?? []
     if (!spells.length) return
     const round = duel.state.round
@@ -629,6 +652,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   function clearEffects() {
     for (const effect of animations.splice(0)) effect.cleanup()
     pendingHits.length = 0
+    waitingCasts.length = 0
     hitTargets.cpu = hitTargets.player = []
     particles.clear()
   }
@@ -646,7 +670,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     frame = 0
     stopCpu()
     clearEffects()
-    clock.reset()
+    clock.reset(nextDuelMode && !document.hidden ? performance.now() : undefined)
     targetPulse = cpuReaction = 0
     playerDamageFor = redFor = received = 0
     lastPlayerDamageAt = -Infinity
@@ -659,6 +683,9 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     damageLabel.hidden = true
     damageLabel.value = ''
     duelMode = nextDuelMode
+    timing.hidden = !duelMode
+    slowTint.hidden = !duelMode
+    updateTiming()
     targetView.show(!duelMode)
     targetView.react(0, targetColor)
     wizard.reset()
@@ -683,11 +710,32 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   }
   document.addEventListener('visibilitychange', () => {
     if (!duelMode) return
-    clock.suspend()
     if (document.hidden) {
+      clock.suspend(duel.state.phase === 'fighting' ? performance.now() : undefined)
       cancelAnimationFrame(frame)
       frame = 0
-    } else wake()
+    } else {
+      clock.resume(performance.now())
+      wake()
+    }
   })
-  return { resize, cast, setMode }
+
+  const acceptsInk = () => duelMode && duel.state.phase === 'fighting' && !document.hidden
+  const inkActivity: InkActivity = {
+    start(event) {
+      if (acceptsInk()) clock.inkStart(event.timeStamp, event.clientX, event.clientY)
+    },
+    move(event) {
+      if (acceptsInk()) clock.inkMove(event.timeStamp, event.clientX, event.clientY)
+    },
+    end(event) {
+      if (acceptsInk()) clock.inkEnd(event.timeStamp)
+    },
+  }
+  return {
+    resize, cast, setMode, inkActivity, updateTiming,
+    releaseDrawing() {
+      if (acceptsInk()) clock.release(performance.now())
+    },
+  }
 }

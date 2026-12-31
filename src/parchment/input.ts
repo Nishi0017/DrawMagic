@@ -11,7 +11,14 @@ type Gesture =
   | { kind: 'ink'; id: number; stroke: Stroke; painted: number; leftPaper: boolean }
   | { kind: 'peel'; id: number; originX: number; originY: number; distance: number; moved: boolean }
 
-export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onSheetChange: (sheet?: Sheet) => void) {
+export interface InkActivity {
+  start(event: PointerEvent): void
+  move(event: PointerEvent): void
+  end(event: PointerEvent): void
+}
+
+export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onSheetChange: (sheet?: Sheet) => void,
+  activity?: InkActivity) {
   const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
   const bed = panel.querySelector<HTMLElement>('.paper-bed')!
   const grip = panel.querySelector<HTMLButtonElement>('#peel')!
@@ -226,6 +233,8 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     const next = inside ? sample : clipToSheet(previous, sample, sheet!)
     if (next.x !== previous.x || next.y !== previous.y) ink.stroke.points.push(next)
     ink.leftPaper = !inside
+    if (inside) activity?.move(event)
+    else activity?.end(event)
   }
 
   function startInk(event: PointerEvent) {
@@ -239,6 +248,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     if (!isOnSheet(start, sheet)) return
     paper.setPointerCapture(event.pointerId)
     gesture = { kind: 'ink', id: event.pointerId, stroke: { id: nextId++, points: [start] }, painted: 0, leftPaper: false }
+    activity?.start(event)
     updateControls()
     schedulePaint()
   }
@@ -285,6 +295,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
         if (!sheet!.strokes.length) sheet = undefined
         repaint()
       }
+      if (!active.leftPaper) activity?.end(event)
     } else {
       if (!cancelled) updatePeel(event, active)
       if (!cancelled && !active.moved) {
