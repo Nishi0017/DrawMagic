@@ -8,11 +8,14 @@ import { createParticles } from './casting/particles.ts'
 import { createVisuals } from './casting/visuals.ts'
 import { flightPoint, makeFlight, shotOrigin, spellOrigin } from './casting/trajectory.ts'
 import { palette, rangeSettings as s } from './casting/settings.ts'
-import { createAim, createContact, type HitTarget, type Point3 } from './duel/collision.ts'
+import { createAim, createContact, forecastImpact, type HitSphere, type HitTarget, type Point3 } from './duel/collision.ts'
 import { opponentOf, type createDuel, type DuelHit, type Fighter } from './duel/state.ts'
 import { createCpu } from './duel/cpu.ts'
 import { createCpuVisuals } from './duel/cpu-visuals.ts'
 import { createDuelClock } from './duel/clock.ts'
+import { createOrbit, createStagger, movementSettings as motion, orbitPoint, type Direction } from './duel/movement.ts'
+import { setupMovementInput } from './duel/movement-input.ts'
+import { combatSettings } from './magic/combat-settings.ts'
 import type { InkActivity } from './parchment/input.ts'
 import type { AnalysisResult } from './recognition/protocol.ts'
 import { createWizard } from './duel/wizard.ts'
@@ -29,7 +32,7 @@ interface Animation {
   cleanup: () => void
 }
 
-export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputElement, duel: ReturnType<typeof createDuel>) {
+export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputElement, duel: ReturnType<typeof createDuel>, lockParchment: (locked: boolean) => void) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' })
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(53, 1, 0.08, 65)
@@ -45,9 +48,25 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   const arena = canvas.parentElement!
   const slowTint = arena.querySelector<HTMLElement>('#drawing-slow')!
   const timing = arena.querySelector<HTMLOutputElement>('#duel-timing')!
+  const movementDebug = arena.querySelector<HTMLOutputElement>('#duel-movement')!
+  const dodgeFlash = arena.querySelector<HTMLElement>('#just-dodge')!
+  const waitingLaunches: (() => void)[] = []
   const waitingCasts: { cast: Cast; arrival: PaperArrival }[] = []
   const cpuVisuals = createCpuVisuals(scene)
   const playerPosition = new T.Vector3(s.camera.x, 1.52, s.camera.z - 1.46)
+  const axisCenter = wizard.root.position
+  const playerRadius = Math.hypot(playerPosition.x - axisCenter.x, playerPosition.z - axisCenter.z)
+  const angleStart = Math.atan2(playerPosition.x - axisCenter.x, playerPosition.z - axisCenter.z)
+  const orbit = createOrbit(playerRadius, angleStart)
+  const stagger = {
+    player: createStagger(combatSettings.stagger.minDamage, combatSettings.stagger.seconds),
+    cpu: createStagger(combatSettings.stagger.minDamage, combatSettings.stagger.seconds),
+  }
+  const forecasts = new Set<(target: HitTarget, roll: number) => void>()
+  let sampleAngle: (fraction: number) => number = () => orbit.angle
+  let combatFrom = 0, combatTo = 0, realAtFrame = 0, cpuAtFrame = 0, cpuPoseTime = 0
+  let inkHeld = false, locked = false, rollNumber = 0, rewardedRoll = 0
+  let justReason = '', feedbackUntil = 0
   const hitTargets: Record<Fighter, HitTarget[]> = { cpu: [], player: [] }
   const playerDamageLabel = canvas.parentElement!.querySelector<HTMLOutputElement>('#player-damage')!
   const playerFlash = canvas.parentElement!.querySelector<HTMLElement>('#player-hit')!
@@ -56,6 +75,52 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   let playerDamageFor = 0, redFor = 0, received = 0, lastPlayerDamageAt = -Infinity
   const pendingHits: DuelHit[] = []
   const currentAim = (caster: Fighter = 'player') => !duelMode ? target : caster === 'cpu' ? playerPosition : wizard.aim()
+  const input = setupMovementInput(arena, () => acceptsInk() && !locked, startRoll)
+
+  function playerSpheres(at: Point3): HitSphere[] {
+    return [{ ...at, radius: .54 }, { ...at, y: at.y - .65, radius: .47 }]
+  }
+
+  function targetsAt(id: Fighter, fraction: number): HitTarget[] {
+    const angle = sampleAngle(fraction)
+    return [{ id, spheres: id === 'cpu' ? wizard.hitSpheres(angle)
+      : playerSpheres(orbitPoint(axisCenter, playerRadius, angle, playerPosition.y)) }]
+  }
+
+  function setLocked(value: boolean) {
+    if (locked === value) return
+    locked = value
+    lockParchment(value)
+  }
+
+  function breakInk(now: number) {
+    inkHeld = false
+    clock.release(now)
+  }
+
+  function startRoll(direction: Direction, now: number) {
+    if (!acceptsInk() || locked) return
+    breakInk(now)
+    if (!orbit.start(clock.seconds, direction)) return
+    rollNumber++
+    const oldTarget: HitTarget = { id: 'player', spheres: playerSpheres(playerPosition) }
+    for (const forecast of forecasts) forecast(oldTarget, rollNumber)
+    setLocked(true)
+  }
+
+  function awardDodge(roll: number, reason: string) {
+    if (roll !== rollNumber || rewardedRoll === roll) return
+    rewardedRoll = roll
+    justReason = reason
+    feedbackUntil = clock.view.realSeconds + motion.just.feedback
+    clock.capCpu(motion.just.seconds, motion.just.cpuRate)
+    const trail = playerPosition.clone().addScaledVector(forward, 1.4)
+    if (!reduced.matches) {
+      emit(trail, 'ice', 15, 1.4, .12, -.15, .34)
+      pulse(trail, 'ice', .29, .27)
+    }
+  }
+
   const cpu = createCpu(request => {
     cpuRequest = request.revision
     if (cpuWorker) cpuWorker.postMessage(request)
@@ -64,6 +129,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     if (!duel.active(round) || !duelMode || !duel.cast(round, 'cpu')) return
     const spells = result.magic.spells.filter(spell => spell.combat.activation.success)
     if (!spells.length) return
+    cpuVisuals.place(wizard.root)
     const center = cpuVisuals.center
     const element = appearance(spells[0])
     emit(center, element, 17, 1.3, .45, -.8, .32)
@@ -112,6 +178,11 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     if (timing.hidden || timing.parentElement!.hidden) return
     const line = `${timingLabels[phase]} · 速度 ${rate.toFixed(2)}倍 · スロー経過 ${spent.toFixed(2)}秒 · 実時間 ${realSeconds.toFixed(2)}秒 · ゲーム内 ${gameSeconds.toFixed(2)}秒`
     if (timing.value !== line) timing.value = line
+    const view = orbit.view(gameSeconds)
+    const phases = { ready: '通常', startup: '開始', dodge: '無敵', finish: '終了動作', recovery: '後隙' }
+    const just = clock.cpuSlowRemaining
+    const detail = `${Math.abs(orbit.speed) > .01 ? '移動中' : '静止'} ${orbit.speed.toFixed(2)} u/s · 角度 ${(orbit.angle * 180 / Math.PI).toFixed(1)}° · 回避 ${phases[view.phase]} · 無敵 ${view.immunity.toFixed(2)}秒 · 後隙 ${view.recovery.toFixed(2)}秒 · ジャスト回避 ${justReason || '未成立'} ${just.toFixed(2)}秒 · 硬直／耐性（自分） ${stagger.player.remaining(gameSeconds).toFixed(2)}／${stagger.player.resistance(gameSeconds).toFixed(2)}秒 · （CPU）${stagger.cpu.remaining(clock.cpuSeconds).toFixed(2)}／${stagger.cpu.resistance(clock.cpuSeconds).toFixed(2)}秒 · 全体／CPU／自分 ${rate.toFixed(2)}／${clock.cpuRate.toFixed(2)}／${rate.toFixed(2)}倍`
+    if (movementDebug.value !== detail) movementDebug.value = detail
   }
 
   function tick(now: number) {
@@ -131,11 +202,19 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       renderRatio = requestedRatio * 0.72
       renderer.setPixelRatio(renderRatio)
     }
-    hitTargets.cpu = fighting ? [{ id: 'cpu', spheres: wizard.hitSpheres() }] : []
-    hitTargets.player = fighting ? [{ id: 'player', spheres: [
-      { x: playerPosition.x, y: playerPosition.y, z: playerPosition.z, radius: .54 },
-      { x: playerPosition.x, y: playerPosition.y - .65, z: playerPosition.z, radius: .47 },
-    ] }] : []
+    if (fighting) {
+      const real = clock.view.realSeconds - realAtFrame
+      realAtFrame = clock.view.realSeconds
+      combatFrom = clock.seconds - dt
+      combatTo = clock.seconds
+      sampleAngle = orbit.step(combatFrom, combatTo, real, input.axis, inkHeld, stagger.player.until)
+      wizard.root.rotation.y = orbit.angle
+      playerPosition.copy(orbitPoint(axisCenter, playerRadius, orbit.angle, playerPosition.y))
+      hitTargets.cpu = targetsAt('cpu', 1)
+      hitTargets.player = targetsAt('player', 1)
+      setLocked(orbit.view(combatTo).blocked || stagger.player.remaining(combatTo) > 0)
+      updateCamera(gameMs)
+    }
     // Walk backwards so completed objects can be removed without moving
     // an unprocessed object past the current iteration.
     for (let i = animations.length - 1; i >= 0; i--) {
@@ -148,11 +227,23 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       }
     }
     if (fighting) {
-      cpu.step(dt)
-      for (const entry of waitingCasts.splice(0)) cast(entry.cast, entry.arrival)
+      if (!locked) {
+        for (const entry of waitingCasts.splice(0)) cast(entry.cast, entry.arrival)
+        for (const launch of waitingLaunches.splice(0)) launch()
+      }
+      const cpuNow = clock.cpuSeconds
+      const clipped = Math.max(0, cpuNow - Math.max(cpuAtFrame, stagger.cpu.until))
+      cpuAtFrame = cpuNow
+      const upcoming = Math.max(0, ...pendingHits.filter(hit => hit.target === 'cpu').map(hit => hit.damage))
+      if (stagger.cpu.apply(upcoming, cpuNow)) cpuReaction = 1
+      else if (clipped > 0) {
+        cpuPoseTime += clipped
+        cpu.step(clipped)
+      }
     }
     if (pendingHits.length) {
       const cpuHits = pendingHits.filter(hit => hit.target === 'cpu').length
+      const strongest = Math.max(0, ...pendingHits.filter(hit => hit.target === 'player').map(hit => hit.damage))
       const damage = duel.hit(round, pendingHits, gameMs)
       pendingHits.length = 0
       if (damage.cpu > 0) {
@@ -168,19 +259,27 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         playerDamageFor = s.damageVisibleMs / 1000
         redFor = .23
       }
+      if (duel.active(round) && stagger.player.apply(strongest, clock.seconds)) {
+        orbit.interrupt(clock.seconds)
+        breakInk(now)
+        setLocked(true)
+      }
       if (!duel.active(round)) {
         clock.finish()
+        orbit.stop()
+        stagger.player.reset()
+        stagger.cpu.reset()
+        input.reset()
+        inkHeld = false
+        feedbackUntil = 0
+        justReason = ''
         stopCpu()
         clearEffects()
       }
     }
     const visualDt = Math.min(dt, .20)
     particles.step(visualDt)
-    const shake = reduced.matches ? 0 : redFor * .18
-    if (shake) {
-      camera.position.x = s.camera.x + Math.sin(gameMs / 22) * shake
-      camera.position.y = s.camera.y + Math.cos(gameMs / 17) * shake * .45
-    }
+    if (duelMode && (!fighting || !duel.active(round) || redFor > 0 || feedbackUntil > realAtFrame)) updateCamera(gameMs)
     playerFlash.hidden = redFor <= 0
     playerFlash.style.opacity = String(Math.min(1, redFor / .15))
     playerDamageLabel.hidden = playerDamageFor <= 0
@@ -195,16 +294,34 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       cpuVisuals.update(view, wizard.root, camera)
       updateTiming()
       if (arena.dataset.cpuPhase !== view.phase) arena.dataset.cpuPhase = view.phase
-      falling = wizard.update(clock.seconds, visualDt, reduced.matches ? cpuReaction * .4 : cpuReaction, duel.state.hp.cpu === 0, reduced.matches)
+      falling = wizard.update(cpuPoseTime, visualDt, reduced.matches ? cpuReaction * .4 : cpuReaction, duel.state.hp.cpu === 0, reduced.matches)
     } else targetView.react(reduced.matches ? targetPulse * 0.45 : targetPulse, targetColor)
     renderer.render(scene, camera)
-    if (shake) {
-      camera.position.set(s.camera.x, s.camera.y, s.camera.z)
-      camera.updateMatrixWorld()
-    }
     frame = animations.length || particles.active || targetPulse || cpuReaction || falling ||
       playerDamageFor || !playerDamageLabel.hidden || (duelMode && duel.state.phase === 'fighting')
       ? requestAnimationFrame(tick) : 0
+  }
+
+  function updateCamera(gameMs: number) {
+    const tilt = reduced.matches ? 0 : orbit.view(clock.seconds).tilt
+    const glow = Math.max(0, (feedbackUntil - clock.view.realSeconds) / motion.just.feedback)
+    const zoom = reduced.matches ? 0 : (4 * Math.abs(tilt) + 3 * glow)
+    if (camera.fov !== 53 + zoom) {
+      camera.fov = 53 + zoom
+      camera.updateProjectionMatrix()
+    }
+    const shake = reduced.matches ? 0 : redFor * .13
+    camera.position.copy(orbitPoint(axisCenter, playerRadius + 1.46, orbit.angle,
+      s.camera.y - .23 * Math.abs(tilt) + Math.cos(gameMs / 17) * shake * .45))
+    camera.position.x += Math.sin(gameMs / 22) * shake
+    camera.up.set(0, 1, 0)
+    camera.lookAt(axisCenter.x, 1.28, axisCenter.z)
+    if (tilt) camera.rotateZ(tilt * -.11)
+    camera.updateMatrixWorld()
+    camera.getWorldDirection(forward)
+    dodgeFlash.hidden = glow === 0
+    dodgeFlash.style.opacity = String(reduced.matches ? glow * .45 : glow)
+    placeDamageLabel()
   }
 
   function animate(duration: number, step: Animation['step'], cleanup: () => void = () => {}) {
@@ -379,20 +496,30 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const targetId = opponentOf(caster)
     const aim = createAim(currentAim(caster), Boolean(homing) && !laser)
     const destination = new T.Vector3(aim.snapshot.x, aim.snapshot.y, aim.snapshot.z)
-    const curve = makeFlight(start, destination, behavior?.trajectory ?? homing, homing, radius)
+    const curve = makeFlight(start, destination, behavior?.trajectory ?? homing, homing, radius, duelMode ? orbit.angle : 0)
     const outbound = destination.clone().sub(curve.getPoint(0.94)).normalize().multiplyScalar(s.penetrationDistance)
     const blast = spell.form === 'burst' || behavior?.effects.some(effect => effect.kind === 'blast' && effect.trigger === 'impact')
-    const contact = createContact(Boolean(penetration), blast ? spell.combat.attackRange : 0)
+    const blastRadius = blast ? spell.combat.attackRange : 0
+    const contact = createContact(Boolean(penetration), blastRadius)
     const inRound = () => duelMode && duel.active(round)
 
+    let candidate: { roll: number; reason: string; origin: Point3 } | undefined
+    let damaged = false
     function register(point: Point3, targets: Fighter[]) {
+      damaged ||= targets.includes('player')
       for (const target of targets) pendingHits.push({ target, damage: spell.combat.perShotPower })
       impact(spell, visualRadius, new T.Vector3(point.x, point.y, point.z))
     }
 
-    function finish(point: Point3) {
-      const burst = contact.finish(point, hitTargets[targetId])
-      if (burst) register(burst.point, burst.targets)
+    function avoided() {
+      if (candidate && !damaged) awardDodge(candidate.roll, candidate.reason + '・無敵で回避')
+      candidate = undefined
+    }
+
+    function finish(point: Point3, targets: HitTarget[], immune: boolean) {
+      const burst = contact.finish(point, targets, immune)
+      if (burst?.avoided) avoided()
+      else if (burst) register(burst.point, burst.targets)
     }
     emit(start, element, laser ? 5 : 6, 1.13, 0.4, -1.6, 0.19)
     if (laser) {
@@ -406,14 +533,16 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       let beamImpact: Point3 | undefined
       if (inRound()) {
         for (let i = 1; i < points.length; i++) {
-          const results = contact.sweep(points[i - 1], points[i], beamRadius, hitTargets[targetId])
+          const results = contact.sweep(points[i - 1], points[i], beamRadius, hitTargets[targetId],
+            { immune: () => targetId === 'player' && orbit.invulnerable(clock.seconds) })
           for (const result of results) {
+            if (result.avoided) continue
             beamImpact ??= result.point
             register(result.point, result.targets)
             if (result.stop) points.splice(i, points.length - i, new T.Vector3(result.point.x, result.point.y, result.point.z))
           }
         }
-        finish(points.at(-1)!)
+        finish(points.at(-1)!, hitTargets[targetId], targetId === 'player' && orbit.invulnerable(clock.seconds))
       }
       const duration = spell.combat.durationSeconds
       const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, beamRadius, 6, false)
@@ -469,32 +598,62 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const sample = start.clone()
     activeShots++
     const lifetime = Math.min(travel + after, spell.combat.durationSeconds)
+    function positionAt(seconds: number, v: T.Vector3, liveAim: Point3) {
+      if (seconds <= travel) flightPoint(curve, seconds / travel, radius, v)
+      else v.copy(destination).addScaledVector(outbound, (seconds - travel) / after)
+      aim.steer(v, seconds / travel, liveAim)
+      v.y = Math.max(s.floorClearance + radius, v.y)
+      return v
+    }
+    function forecast(old: HitTarget, roll: number) {
+      if (!contact.canHit('player')) return
+      const origin = old.spheres[0]
+      const forecastAge = Math.min(lifetime, previousAge + Math.max(0, clock.seconds - combatTo))
+      const reason = forecastImpact(age => positionAt(age, new T.Vector3(), origin),
+        forecastAge, lifetime, motion.just.forecast, radius, blastRadius, old)
+      if (reason) candidate = { roll, reason, origin }
+    }
+    if (caster === 'cpu') forecasts.add(forecast)
     animate(lifetime, (age, dt) => {
       const liveAim = currentAim(caster)
-      function positionAt(seconds: number, v: T.Vector3) {
-        if (seconds <= travel) flightPoint(curve, seconds / travel, radius, v)
-        else v.copy(destination).addScaledVector(outbound, (seconds - travel) / after)
-        aim.steer(v, seconds / travel, liveAim)
-        v.y = Math.max(s.floorClearance + radius, v.y)
-        return v
-      }
       if (inRound()) {
-        // Sweep short pieces of the curved path even when a frame is delayed.
-        const steps = Math.max(1, Math.ceil((age - previousAge) / .04))
+        // Sweep the curve and interpolate the moving target over the same time interval.
+        const steps = Math.max(1, Math.ceil((age - previousAge) / .016))
+        let from = targetsAt(targetId, 0)
+        let previousFraction = 0
+        const fractionFor = (seconds: number) => dt ? Math.min(1, (seconds - previousAge) / dt) : 1
+        const immune = (fraction: number) => targetId === 'player' &&
+          orbit.invulnerable(T.MathUtils.lerp(combatFrom, combatTo, fraction))
         for (let i = 1; i <= steps; i++) {
-          positionAt(T.MathUtils.lerp(previousAge, age, i / steps), sample)
-          for (const result of contact.sweep(lastPoint, sample, radius, hitTargets[targetId])) {
-            register(result.point, result.targets)
+          const seconds = T.MathUtils.lerp(previousAge, age, i / steps)
+          const fraction = fractionFor(seconds)
+          const targets = targetsAt(targetId, fraction)
+          positionAt(seconds, sample, homing && targetId === 'player' ? targets[0].spheres[0] : liveAim)
+          for (const result of contact.sweep(lastPoint, sample, radius, targets, {
+            previous: from[0].spheres,
+            immune: t => immune(T.MathUtils.lerp(previousFraction, fraction, t)),
+            at: t => targetsAt(targetId, T.MathUtils.lerp(previousFraction, fraction, t)),
+          })) {
+            if (result.avoided) avoided()
+            else register(result.point, result.targets)
             if (result.stop) return true
           }
           lastPoint.copy(sample)
+          from = targets
+          previousFraction = fraction
         }
-        if (age >= lifetime) finish(lastPoint)
+        if (age >= lifetime) {
+          finish(lastPoint, from, immune(previousFraction))
+          const end = from[0].spheres[0]
+          if (candidate && !damaged && Math.hypot(end.x - candidate.origin.x, end.z - candidate.origin.z) > .02) {
+            awardDodge(candidate.roll, candidate.reason + '・軌道から離脱')
+          }
+        }
       }
       previousAge = age
-      positionAt(age, group.position)
+      positionAt(age, group.position, liveAim)
       if (age < travel) {
-        positionAt(Math.min(travel, age + 0.025), work)
+        positionAt(Math.min(travel, age + 0.025), work, liveAim)
         if (work.distanceToSquared(group.position) > 0.0001) {
           // Model fronts point down local -Z; rotate without allocating a matrix.
           work.sub(group.position).normalize()
@@ -506,7 +665,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       if (base === 'fire') parts.scale.setScalar(0.98 + Math.sin(age * (stage === 3 ? 45 : 59)) * 0.11)
       if (base === 'water') parts.scale.set(1 + Math.sin(age * 28) * 0.09, 1, 1.14)
       for (let i = 0; i < tailPoints.count; i++) {
-        positionAt(Math.max(0, age - i * 0.015), work)
+        positionAt(Math.max(0, age - i * 0.015), work, liveAim)
         tailPoints.setXYZ(i, work.x, work.y, work.z)
       }
       tailPoints.needsUpdate = true
@@ -522,6 +681,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         impact(spell, visualRadius)
       }
     }, () => {
+      forecasts.delete(forecast)
       group.removeFromParent()
       tail.removeFromParent()
       tailGeometry.dispose()
@@ -565,7 +725,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   }
 
   function cast(cast: Cast, arrival: PaperArrival) {
-    if (duelMode && document.hidden) {
+    if (duelMode && (document.hidden || locked)) {
       if (duel.state.phase === 'fighting') waitingCasts.push({ cast, arrival })
       return
     }
@@ -588,14 +748,17 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     pulse(center, first, width * 0.39, 0.28)
     animate(s.sigilWindup, age => {
       if (age < s.sigilWindup || duelMode && !duel.active(round)) return
-      launchSpells(spells, center, width, arrival.aspect, 'player')
+      const launch = () => launchSpells(spells, center, width, arrival.aspect, 'player')
+      if (duelMode && locked) waitingLaunches.push(launch)
+      else launch()
     })
   }
 
   function launchSpells(spells: BasicMagic[], center: T.Vector3, width: number, aspect: number, caster: Fighter) {
+    const yaw = duelMode ? orbit.angle : 0
     const volleys = spells.slice(0, s.concurrentShots).flatMap(spell => {
       const behavior = spell.behavior
-      const origin = spell.launch ? spellOrigin(center, spell.launch.position, width, aspect) : center
+      const origin = spell.launch ? spellOrigin(center, spell.launch.position, width, aspect, yaw) : center
       if (spell.combat.delivery === 'barrier') {
         wall(spell, origin)
         return []
@@ -613,7 +776,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
         const shot = shots[i]
         if (!shot) continue
         const radius = Math.min(.29, (shot.relativeSize === null ? .19 : .105 + shot.relativeSize * .29) * scale)
-        fireShot(spell, shotOrigin(origin, shot.position, width, radius), radius, laser, caster)
+        fireShot(spell, shotOrigin(origin, shot.position, width, radius, yaw), radius, laser, caster)
       }
     }
   }
@@ -652,7 +815,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   function clearEffects() {
     for (const effect of animations.splice(0)) effect.cleanup()
     pendingHits.length = 0
-    waitingCasts.length = 0
+    waitingCasts.length = waitingLaunches.length = 0
+    forecasts.clear()
     hitTargets.cpu = hitTargets.player = []
     particles.clear()
   }
@@ -683,6 +847,28 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     damageLabel.hidden = true
     damageLabel.value = ''
     duelMode = nextDuelMode
+    input.reset()
+    orbit.reset()
+    stagger.cpu.reset()
+    stagger.player.reset()
+    realAtFrame = cpuAtFrame = cpuPoseTime = combatFrom = combatTo = feedbackUntil = rollNumber = rewardedRoll = 0
+    inkHeld = false
+    justReason = ''
+    setLocked(false)
+    arena.classList.toggle('is-dueling', duelMode)
+    movementDebug.hidden = !duelMode
+    dodgeFlash.hidden = true
+    playerPosition.copy(orbitPoint(axisCenter, playerRadius, angleStart, playerPosition.y))
+    wizard.root.rotation.y = angleStart
+    if (duelMode) updateCamera(0)
+    else {
+      camera.fov = 53
+      camera.updateProjectionMatrix()
+      camera.position.set(s.camera.x, s.camera.y, s.camera.z)
+      camera.lookAt(0, 1.28, -7.4)
+      camera.updateMatrixWorld()
+      camera.getWorldDirection(forward)
+    }
     timing.hidden = !duelMode
     slowTint.hidden = !duelMode
     updateTiming()
@@ -711,7 +897,9 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   document.addEventListener('visibilitychange', () => {
     if (!duelMode) return
     if (document.hidden) {
-      clock.suspend(duel.state.phase === 'fighting' ? performance.now() : undefined)
+      const now = performance.now()
+      if (inkHeld && acceptsInk(true)) breakInk(now)
+      clock.suspend(duel.state.phase === 'fighting' ? now : undefined)
       cancelAnimationFrame(frame)
       frame = 0
     } else {
@@ -720,22 +908,31 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     }
   })
 
-  const acceptsInk = () => duelMode && duel.state.phase === 'fighting' && !document.hidden
+  window.addEventListener('blur', () => {
+    if (acceptsInk() && inkHeld) breakInk(performance.now())
+  })
+  function acceptsInk(allowHidden = false) {
+    return duelMode && duel.state.phase === 'fighting' && (allowHidden || !document.hidden)
+  }
   const inkActivity: InkActivity = {
     start(event) {
-      if (acceptsInk()) clock.inkStart(event.timeStamp, event.clientX, event.clientY)
+      if (acceptsInk() && !locked) {
+        inkHeld = true
+        clock.inkStart(event.timeStamp, event.clientX, event.clientY)
+      }
     },
     move(event) {
-      if (acceptsInk()) clock.inkMove(event.timeStamp, event.clientX, event.clientY)
+      if (inkHeld && acceptsInk()) clock.inkMove(event.timeStamp, event.clientX, event.clientY)
     },
     end(event) {
-      if (acceptsInk()) clock.inkEnd(event.timeStamp)
+      if (inkHeld && acceptsInk()) clock.inkEnd(event.timeStamp)
+      inkHeld = false
     },
   }
   return {
     resize, cast, setMode, inkActivity, updateTiming,
     releaseDrawing() {
-      if (acceptsInk()) clock.release(performance.now())
+      if (acceptsInk()) breakInk(performance.now())
     },
   }
 }

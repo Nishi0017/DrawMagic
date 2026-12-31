@@ -118,8 +118,40 @@ export function buildField(scene: T.Scene) {
     })
     scene.add(instances)
   }
+  const corridor = scene.children.filter(object => object instanceof T.Mesh && object.material !== terrain)
+  const court = new T.Group()
+  court.visible = false
+  scene.add(court)
+  const courtTiles = new T.InstancedMesh(box, tile.material, 24 * 24)
+  court.add(courtTiles)
+  for (let z = 0; z < 24; z++) for (let x = 0; x < 24; x++) {
+    const index = z * 24 + x
+    transform.position.set((x - 11.5) * 1.25, -.065, -5 + (z - 11.5) * 1.25)
+    transform.scale.set(1.23, .13, 1.23)
+    transform.updateMatrix()
+    courtTiles.setMatrixAt(index, transform.matrix)
+    courtTiles.setColorAt(index, tones[(x * 11 + z * 7 + x * z) % tones.length])
+  }
+  const perimeter = new T.InstancedMesh(column, rock, 16)
+  const crowns = new T.InstancedMesh(crystal, inlay, 16)
+  court.add(perimeter, crowns)
+  for (let i = 0; i < 16; i++) {
+    const angle = i * Math.PI / 8, x = Math.sin(angle) * 16, z = -5 + Math.cos(angle) * 16
+    transform.position.set(x, 1.3, z)
+    transform.scale.set(.36, 2.6, .36)
+    transform.updateMatrix()
+    perimeter.setMatrixAt(i, transform.matrix)
+    transform.position.y = 2.86
+    transform.scale.set(.86, 1.32, .86)
+    transform.updateMatrix()
+    crowns.setMatrixAt(i, transform.matrix)
+  }
   return {
-    show(visible: boolean) { targetStage.visible = visible },
+    show(visible: boolean) {
+      targetStage.visible = visible
+      court.visible = !visible
+      for (const object of corridor) object.visible = visible
+    },
     react(remaining: number, color: T.Color) {
       center.emissive.copy(color)
       center.emissiveIntensity = 0.12 + remaining * 1.8

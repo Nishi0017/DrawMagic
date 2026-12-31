@@ -349,10 +349,15 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   window.addEventListener('resize', repaint)
   updateControls()
 
-  function cancelGesture() {
+  function cancelGesture(keepInk = false) {
     const active = gesture
     gesture = undefined
     if (active) {
+      if (keepInk && active.kind === 'ink' && sheet) {
+        sheet.strokes.push(active.stroke)
+        status.textContent = ''
+        onSheetChange(sheet)
+      }
       const node = active.kind === 'ink' ? paper : grip
       if (node.hasPointerCapture(active.id)) node.releasePointerCapture(active.id)
     }
@@ -361,13 +366,21 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     stopReturn()
   }
 
+  function interrupt() {
+    if (!gesture) return
+    cancelGesture(true)
+    repaint()
+    updateControls()
+  }
+  window.addEventListener('blur', interrupt)
+  document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt() })
+
   return {
     setEnabled(next: boolean) {
       if (next === enabled) return
       enabled = next
       if (!enabled) {
-        cancelGesture()
-        repaint()
+        interrupt()
       }
       updateControls()
     },

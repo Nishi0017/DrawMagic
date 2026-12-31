@@ -17,6 +17,10 @@ export function createCpuVisuals(scene: T.Scene) {
   const plane = new T.Mesh(new T.PlaneGeometry(width, width / (ink.width / ink.height)), material)
   plane.visible = false
   scene.add(plane)
+  const offset = new T.Vector3(x, y, z)
+  function place(wizard: T.Object3D) {
+    plane.position.copy(offset).applyQuaternion(wizard.quaternion).add(wizard.position)
+  }
   let lastSheet: CpuView['sheet'], lastProgress = -1
 
   function draw(view: CpuView, progress: number) {
@@ -53,6 +57,7 @@ export function createCpuVisuals(scene: T.Scene) {
 
   return {
     center: plane.position,
+    place,
     width,
     aspect: ink.width / ink.height,
     reset() {
@@ -63,10 +68,7 @@ export function createCpuVisuals(scene: T.Scene) {
       const visible = view.sheet && ['draw', 'analyze', 'charge', 'release', 'failed'].includes(view.phase)
       plane.visible = Boolean(visible)
       if (!visible) return
-      plane.position.copy(wizard.position)
-      plane.position.x += x
-      plane.position.y += y
-      plane.position.z += z
+      place(wizard)
       plane.quaternion.copy(camera.quaternion)
       const progress = view.phase === 'draw' ? Math.floor(view.progress * 120) / 120 : 1
       draw(view, progress)

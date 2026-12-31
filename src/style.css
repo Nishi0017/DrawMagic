@@ -382,3 +382,58 @@ canvas {
 @media (prefers-reduced-motion: reduce) {
   #drawing-slow { transition: none; }
 }
+
+.arena.is-dueling canvas,
+.arena.is-dueling h1 { touch-action: none; }
+
+#duel-stick {
+  position: absolute;
+  z-index: 1;
+  width: 4rem;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 1px solid #d7eaf2a0;
+  border-radius: 50%;
+  background: #161d3590;
+  pointer-events: none;
+}
+
+#duel-stick span {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 1.4rem;
+  aspect-ratio: 1;
+  transform: translate(calc(-50% + var(--stick-x)), -50%);
+  border: 1px solid #f3f8ffcf;
+  border-radius: 50%;
+  background: #bddbfb8a;
+}
+
+#just-dodge {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#just-dodge span {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translateX(-50%);
+  z-index: 1;
+  color: #eefaff;
+  font: 700 clamp(.8rem, 4vw, 1.15rem) Georgia, serif;
+  letter-spacing: .15em;
+  text-shadow: 0 1px .4rem #10152d, 0 0 .5rem #4a8ec4;
+  white-space: nowrap;
+}
+
+#just-dodge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  mask-image: radial-gradient(ellipse at center, transparent 30%, black 79%);
+  background:
+    repeating-conic-gradient(from 32deg at 50% 54%, transparent 0deg 15deg, #b8e8fe40 16deg 16.5deg, transparent 17deg 20deg),
+    radial-gradient(ellipse at center, transparent 37%, #86b9ec50 90%, #deefffaa);
+}

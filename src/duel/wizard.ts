@@ -110,9 +110,10 @@ export function createWizard(scene: T.Scene, z = -5.0) {
   return {
     root,
     aim() { return aim.set(root.position.x, root.position.y + 1.18, root.position.z) },
-    hitSpheres() {
-      return body.map(sphere => ({ x: root.position.x + sphere.x, y: root.position.y + sphere.y,
-        z: root.position.z + sphere.z, radius: sphere.radius }))
+    hitSpheres(yaw = root.rotation.y) {
+      const sin = Math.sin(yaw), cos = Math.cos(yaw)
+      return body.map(sphere => ({ x: root.position.x + sphere.x * cos + sphere.z * sin, y: root.position.y + sphere.y,
+        z: root.position.z - sphere.x * sin + sphere.z * cos, radius: sphere.radius }))
     },
     reset() {
       fall = 0
