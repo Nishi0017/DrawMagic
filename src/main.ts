@@ -43,7 +43,10 @@ window.addEventListener('resize', resizeArena)
 const createSync = () => synchronizeCasts((cast, arrival) => range?.cast(cast, arrival))
 let sync = createSync()
 let sentSheets = new WeakSet<Sheet>()
-game.addEventListener('parchment:send', event => sentSheets.add((event as CustomEvent<Sheet>).detail))
+game.addEventListener('parchment:send', event => {
+  sentSheets.add((event as CustomEvent<Sheet>).detail)
+  range?.releaseDrawing()
+})
 game.addEventListener('parchment:arrive', event => {
   const arrival = (event as CustomEvent<PaperArrival>).detail
   if (sentSheets.has(arrival.sheet)) sync.arrive(arrival)
@@ -53,7 +56,8 @@ game.addEventListener('magic:cast', event => {
   if (sentSheets.has(cast.sourceSheet)) sync.accept(cast.sourceSheet, cast)
 })
 const recognition = setupRecognitionDebug(game)
-parchment = setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, recognition.update)
+game.querySelector('#analysis-toggle')!.addEventListener('click', () => range?.updateTiming())
+parchment = setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, recognition.update, range?.inkActivity)
 
 function enterMode(nextDuel: boolean) {
   inDuel = nextDuel

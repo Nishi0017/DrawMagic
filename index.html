@@ -27,10 +27,12 @@
             <button type="button" data-view="evaluation" aria-pressed="false">評価</button>
             <button type="button" data-view="magic" aria-pressed="false">魔法</button>
           </div>
+          <output id="duel-timing" aria-live="off" hidden></output>
           <p id="analysis-status" role="status"></p>
           <ol></ol>
         </section>
         <canvas id="arena" aria-label="決闘場の3D画面"></canvas>
+        <div id="drawing-slow" aria-hidden="true" hidden></div>
         <output id="target-damage" aria-label="命中ダメージ" aria-live="off" hidden></output>
         <div id="duel-enemy" class="duel-hp enemy-hp" hidden>
           <div><span id="enemy-name">訓練生 リオ</span><span id="enemy-hp"></span></div>

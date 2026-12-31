@@ -369,3 +369,16 @@ canvas {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+#drawing-slow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, #8397ff0c 28%, #6766ba3d 84%, #50479763);
+  transition: opacity .18s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #drawing-slow { transition: none; }
+}

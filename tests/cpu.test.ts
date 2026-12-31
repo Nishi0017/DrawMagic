@@ -169,6 +169,8 @@ test('a simulated idle player is defeated by repeated CPU sweeps', t => {
   const display = cpuSettings.display
   const target: HitTarget = { id: opponentOf('cpu'), spheres: [{ x: player.x, y: player.y, z: player.z, radius: .54 }] }
   for (let seed = 1; seed <= 12; seed++) {
+    const clock = createDuelClock()
+    clock.reset(0)
     const duel = createDuel(() => {})
     const landings: { at: number; hit: DuelHit }[] = []
     let elapsed = 0, request: AnalysisRequest | undefined
@@ -205,7 +207,9 @@ test('a simulated idle player is defeated by repeated CPU sweeps', t => {
         cpu.receive(request.revision, analyze(request))
         request = undefined
       }
-      cpu.step(.05)
+      const dt = clock.tick(elapsed * 1000)
+      assert.ok(Math.abs(dt - .05) < 1e-9)
+      cpu.step(dt)
       const hits: DuelHit[] = []
       for (let i = landings.length - 1; i >= 0; i--) {
         if (landings[i].at <= elapsed) hits.push(landings.splice(i, 1)[0].hit)

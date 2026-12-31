@@ -162,3 +162,10 @@
   border: 1px solid #665467;
   border-radius: 4px;
 }
+
+#duel-timing:not([hidden]) {
+  display: block;
+  margin-top: .45rem;
+  color: #ddd8f7;
+  font-variant-numeric: tabular-nums;
+}
