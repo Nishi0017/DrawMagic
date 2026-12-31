@@ -3,11 +3,13 @@ import type { Sheet } from '../parchment/sheet.ts'
 import type { Shape } from '../recognition/recognize.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
 import { resolveBehaviors, type MagicBehavior, type Rejection } from './behavior.ts'
-import { elementalMagic, elementForKind, fusionMagic, neutralMagic, type Element, type Form } from './definitions.ts'
+import { elementalMagic, elementForKind, evolvedMagic, fusionMagic, neutralMagic, type Element, type Form } from './definitions.ts'
+import { resolveEvolution, type EvolutionDecision } from './evolution.ts'
+import { span } from './trajectory.ts'
 import { resolveFusion, type FusionDecision } from './fusion.ts'
 
 interface MagicReason {
-  rule: 'element-mark' | 'neutral-shape' | 'fusion' | 'containment'
+  rule: 'element-mark' | 'neutral-shape' | 'fusion' | 'containment' | 'evolution' | 'concentration'
   markId: string
 }
 
@@ -24,6 +26,8 @@ export interface BasicMagic {
   complexity: number
   reason: MagicReason
   fusion?: FusionDecision
+  evolution?: EvolutionDecision
+  launch?: { position: { x: number; y: number }; sizeScale: number }
 }
 
 export function generateMagic(sheet: Sheet, shapes: Shape[], structure: RelationAnalysis, evaluation: MagicEvaluation, limits: { maxShots?: number } = {}) {
@@ -31,12 +35,15 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
   const connectors = new Set(structure.connections.connectorShapeIds)
   const marks = shapes.filter(shape => elementForKind(shape.kind))
   const { decisions, fusionByMark } = resolveFusion(shapes, marks, structure)
+  const evolution = resolveEvolution(marks, structure, decisions)
   const grouped = new Set<string>()
   const groups: Shape[][] = []
   for (const mark of marks) {
     if (grouped.has(mark.id)) continue
     const fusion = fusionByMark.get(mark.id)
-    const group = fusion ? fusion.shapeIds.map(id => shapeById.get(id)!) : [mark]
+    const same = evolution.byMark.get(mark.id)
+    const ids = same ? [...same.sourceShapeIds, ...same.tracedShapeIds] : fusion?.shapeIds ?? [mark.id]
+    const group = ids.map(id => shapeById.get(id)!)
     if (fusion?.primary && elementForKind(group[0].kind) !== fusion.primary) group.reverse()
     for (const member of group) grouped.add(member.id)
     groups.push(group)
@@ -47,7 +54,7 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
   const accuracy = new Map(evaluation.shapes.map(score => [score.shapeId, score.accuracy]))
   const spells: BasicMagic[] = []
 
-  function add(mark: Shape, element: Element, definition: { name: string; form: Form }, reason: MagicReason, fusion?: FusionDecision) {
+  function add(mark: Shape, element: Element, definition: { name: string; form: Form }, reason: MagicReason, group?: Shape[], fusion?: FusionDecision, same?: EvolutionDecision) {
     const behavior = resolved.behavior.get(mark.id)
     const borders = (behavior?.outer.shapeIds ?? []).map(id => {
       const shape = shapeById.get(id)!
@@ -56,7 +63,7 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
       return { shapeId: shape.id, strokeIds: shape.strokeIds, role }
     })
     for (const border of borders) borderIds.add(border.shapeId)
-    const shapeIds = [...new Set([...(fusion?.shapeIds ?? [mark.id]),
+    const shapeIds = [...new Set([...(group?.map(member => member.id) ?? [mark.id]),
       ...(behavior?.applications.flatMap(item => item.shapeIds) ?? [])])]
     for (const id of shapeIds) used.add(id)
     const usedIds = new Set(shapeIds.flatMap(id => shapeById.get(id)!.strokeIds))
@@ -73,19 +80,26 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
       complexity: evaluation.complexity,
       reason,
       ...(fusion ? { fusion } : {}),
+      ...(same ? { evolution: same } : {}),
     })
   }
 
   if (marks.length) {
-    for (const [mark] of groups) {
+    for (const group of groups) {
+      const [mark] = group
       const element = elementForKind(mark.kind)!
       const fusion = fusionByMark.get(mark.id)
       if (fusion?.fusedElement) {
         const definition = fusionMagic[fusion.fusedElement]
         add(mark, fusion.fusedElement, { name: definition.name, form: fusion.primary ? elementalMagic[fusion.primary].form : definition.form },
-          { rule: fusion.primary ? 'containment' : 'fusion', markId: mark.id }, fusion)
+          { rule: fusion.primary ? 'containment' : 'fusion', markId: mark.id }, group, fusion)
       } else {
-        add(mark, element, elementalMagic[element], { rule: 'element-mark', markId: mark.id })
+        const same = evolution.byMark.get(mark.id)!
+        const definition = elementalMagic[element]
+        const upgraded = same.stage === 1 ? definition : { ...definition, name: evolvedMagic[element][same.stage - 2].name }
+        add(mark, same.element, upgraded, {
+          rule: same.result === 'independent' ? 'element-mark' : same.result, markId: mark.id,
+        }, group, undefined, same)
       }
     }
   } else {
@@ -94,6 +108,23 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
       add(shape, 'neutral', neutralMagic[shape.kind] ?? neutralMagic.unknown, { rule: 'neutral-shape', markId: shape.id })
     }
   }
+  if (groups.length) {
+    const largest = groups.reduce((max, [mark]) => Math.max(max, span(mark)), 0)
+    for (const [i, group] of groups.entries()) {
+      const spell = spells[i]
+      const members = spell.evolution?.concentration ? group.slice(0, 1)
+        : group.filter(mark => !spell.evolution?.tracedShapeIds.includes(mark.id))
+      const center = members.reduce((sum, mark) => ({ x: sum.x + mark.center.x, y: sum.y + mark.center.y }), { x: 0, y: 0 })
+      spell.launch = {
+        position: groups.length === 1 ? { x: 0, y: 0 } : {
+          x: center.x / members.length / sheet.width - 0.5,
+          y: center.y / members.length / sheet.height - 0.5,
+        },
+        sizeScale: groups.length === 1 ? 1 : Math.max(0.52, (span(group[0]) / largest) ** 0.62),
+      }
+    }
+  }
+
   const usedStrokes = new Set(shapes.filter(shape => used.has(shape.id)).flatMap(shape => shape.strokeIds))
   const unusedShapeIds = shapes.filter(shape => !used.has(shape.id)).map(shape => shape.id)
   const rejected = new Set(resolved.reasons.map(item => item.shapeId))
@@ -104,6 +135,7 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
   return {
     spells,
     fusionDecisions: decisions,
+    evolutionDecisions: evolution.decisions,
     unusedReasons,
     borderShapeIds: [...borderIds],
     usedStrokeIds: sheet.strokes.filter(stroke => usedStrokes.has(stroke.id)).map(stroke => stroke.id),

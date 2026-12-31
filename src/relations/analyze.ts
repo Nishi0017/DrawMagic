@@ -1,3 +1,4 @@
+import { evolutionSettings } from '../magic/evolution-settings.ts'
 import type { Sheet, Stroke } from '../parchment/sheet.ts'
 import type { Shape } from '../recognition/recognize.ts'
 import { distance, type Point } from '../recognition/geometry.ts'
@@ -13,6 +14,7 @@ type PairGeometry = {
   overlap: 'partial' | 'coincident' | null
   intersections: Point[]
   contacts: Point[]
+  inkCoverage?: { tracing: [number, number]; near: [number, number]; contact: [number, number] }
   interior: { fractions: [number, number]; endpoints: [[number, number], [number, number]] }
 }
 
@@ -41,7 +43,7 @@ function compare(a: Element, b: Element, tolerance: number): PairGeometry {
   const { trace: ta } = a, { trace: tb } = b
   const signedA = a.samples.map(p => signedGap(p, tb))
   const signedB = b.samples.map(p => signedGap(p, ta))
-  const near = (gaps: number[]) => gaps.filter(value => Math.abs(value) <= tolerance).length / gaps.length
+  const near = (gaps: number[], factor = 1) => gaps.filter(value => Math.abs(value) <= tolerance * factor).length / gaps.length
   const interior = (gaps: number[]) => gaps.filter(value => value > tolerance).length / gaps.length
   const inside = (gaps: number[]) => gaps.some(value => value > tolerance)
   const outside = (gaps: number[]) => gaps.some(value => value < -tolerance)
@@ -55,6 +57,13 @@ function compare(a: Element, b: Element, tolerance: number): PairGeometry {
       fractions: [interior(signedA), interior(signedB)],
       endpoints: [[signedA[0], signedA.at(-1)!], [signedB[0], signedB.at(-1)!]],
     },
+  }
+  if (a.shape.kind === b.shape.kind && ['triangle-up', 'droplet', 'diamond', 'wave'].includes(a.shape.kind)) {
+    pair.inkCoverage = {
+      tracing: [near(signedA, evolutionSettings.traceTolerance), near(signedB, evolutionSettings.traceTolerance)],
+      near: [near(signedA, evolutionSettings.windNearTolerance), near(signedB, evolutionSettings.windNearTolerance)],
+      contact: [near(signedA), near(signedB)],
+    }
   }
   if (duplicate) return pair
 

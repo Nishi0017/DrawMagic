@@ -103,18 +103,18 @@ test('uses the wind trace, including tolerant containment, and rejects a wave gr
   assert.equal(partial.fusion?.evidence[0].intersectionCount, 1)
 })
 
-test('retains unsupported connected components, with duplicate attributes and with three or four marks', () => {
-  for (const patterns of [
-    [fire(), wobble(fire())],
-    [fire(), water, wind],
-    [fire(), water, wind, earth()],
-    [fire(), water, wobble(fire())],
-  ]) {
+test('retains unsupported mixed components, including retraced and distinct elemental marks', () => {
+  for (const [patterns, spellCount] of [
+    [[fire(), water, wind], 3],
+    [[fire(), water, wind, earth()], 4],
+    [[fire(), water, wobble(fire())], 2],
+  ] as const) {
     for (const paths of [patterns, [...patterns].reverse()]) {
       const result = generate(...paths)
-      assert.equal(result.spells.length, paths.length)
+      assert.equal(result.spells.length, spellCount)
+      assert.ok(result.spells.every(spell => !spell.fusion))
       assert.equal(result.fusionDecisions.length, 1)
-      assert.equal(result.fusionDecisions[0].independentReason, paths.length === 2 ? 'same-element' : 'three-or-more-marks')
+      assert.equal(result.fusionDecisions[0].independentReason, 'three-or-more-marks')
       assert.equal(result.fusionDecisions[0].shapeIds.length, paths.length)
       assert.ok(result.fusionDecisions[0].evidence.length >= paths.length - 1)
     }

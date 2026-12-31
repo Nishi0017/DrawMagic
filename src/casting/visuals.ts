@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { fusionMagic, type Element, type FusionElement } from '../magic/definitions.ts'
+import { fusionMagic, type BaseElement, type Element, type FusionElement } from '../magic/definitions.ts'
 import { palette } from './settings.ts'
 
 export function createVisuals() {
@@ -97,11 +97,76 @@ export function createVisuals() {
     }
   }
 
-  function projectile(element: Element, detail: boolean) {
+  function evolvedProjectile(element: Element, base: BaseElement, stage: number, parts: T.Group, detail: boolean) {
+    const look = looks[element]
+    const third = stage === 3
+    const count = third ? detail ? 7 : 4 : detail ? 4 : 2
+    if (base === 'fire') {
+      const core = new T.Mesh(sphere, look.core)
+      core.scale.set(.58, .58, third ? .88 : .65)
+      parts.add(core)
+      for (let i = 0; i < count; i++) {
+        const angle = i * Math.PI * 2 / count
+        const tongue = new T.Mesh(flame, third && i % 2 === 0 ? look.rock : look.shell)
+        tongue.position.set(Math.cos(angle) * .52, Math.sin(angle) * .52, .48)
+        tongue.scale.set(.52, third ? 1.38 : .98, .48)
+        tongue.rotation.set(Math.PI / 2 + Math.cos(angle) * .35, Math.sin(angle) * .33, angle)
+        parts.add(tongue)
+      }
+    } else if (base === 'water') {
+      const body = new T.Mesh(sphere, look.shell)
+      body.scale.set(third ? 1.2 : .82, third ? 1.03 : .72, third ? 1.74 : 1.12)
+      parts.add(body)
+      for (let i = 0; i < (third ? 3 : 2); i++) {
+        const stream = new T.Line(helix, look.filaments)
+        stream.rotation.z = i * Math.PI * 2 / (third ? 3 : 2)
+        stream.scale.set(1, 1, third ? 1.22 : .82)
+        parts.add(stream)
+      }
+      for (let i = 0; i < count; i++) {
+        const drop = new T.Mesh(gem, look.shell)
+        drop.position.set(Math.cos(i * 2.4), Math.sin(i * 2.4), (i % 4 - 1.5) * .59)
+        drop.scale.set(.16, .2, .37)
+        parts.add(drop)
+      }
+    } else if (base === 'wind') {
+      for (let i = 0; i < (third ? 3 : 1); i++) {
+        const vortex = new T.Line(helix, look.filaments)
+        vortex.rotation.set(third ? (i - 1) * .37 : 0, 0, i * 2.1)
+        vortex.scale.set(1.13, 1.13, third ? 1.16 : .86)
+        parts.add(vortex)
+      }
+      for (let i = 0; i < count; i++) {
+        const blade = new T.Mesh(gem, look.shell)
+        blade.position.set(Math.cos(i * 2.4), Math.sin(i * 2.4), (i % 3 - 1) * .65)
+        blade.scale.set(.12, .23, third ? .63 : .44)
+        blade.rotation.y = (i % 3 - 1) * .35
+        parts.add(blade)
+      }
+    } else {
+      const rock = new T.Mesh(stone, look.rock)
+      rock.scale.setScalar(third ? 1.26 : .98)
+      parts.add(rock)
+      for (let i = 0; i < count; i++) {
+        const angle = i * 2.4
+        const shard = new T.Mesh(i % 2 ? gem : stone, look.rock)
+        shard.position.set(Math.cos(angle) * (third ? 1.42 : 1.03), Math.sin(angle) * (third ? 1.42 : 1.03), (i % 3 - 1) * .58)
+        shard.scale.setScalar((third ? .34 : .22) + i % 3 * .075)
+        shard.rotation.set(angle, i, i * .6)
+        parts.add(shard)
+      }
+    }
+  }
+
+  function projectile(element: Element, detail: boolean, evolution?: { baseElement: BaseElement; stage: number }) {
     const look = looks[element]
     const group = new T.Group()
     const parts = new T.Group()
     group.add(parts)
+    if (evolution && evolution.stage > 1) {
+      evolvedProjectile(element, evolution.baseElement, evolution.stage, parts, detail)
+      return { group, parts }
+    }
     if (Object.hasOwn(fusionMagic, element)) {
       fusedProjectile(element as FusionElement, parts, detail)
       return { group, parts }

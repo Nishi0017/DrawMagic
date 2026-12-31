@@ -1,6 +1,7 @@
 import type { Shape } from '../recognition/recognize.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
 import { elementForKind, type BaseElement, type FusionElement } from './definitions.ts'
+import { sameElementRelation } from './evolution.ts'
 
 const recipes = {
   'fire:water': 'steam', 'fire:wind': 'lightning', 'fire:earth': 'lava',
@@ -11,9 +12,14 @@ const elementOrder: BaseElement[] = ['fire', 'water', 'wind', 'earth']
 const fusionSettings = { closedInteriorFraction: 0.14, windInteriorFraction: 0.22 }
 
 type Pair = RelationAnalysis['relations'][number]
-type Evidence = 'containment' | 'closed-overlap' | 'wind-through-interior' | 'coincident' | 'open-overlap' | 'slight-contact'
+type Evidence = 'containment' | 'closed-overlap' | 'wind-through-interior' | 'coincident' | 'open-overlap' | 'tracing' | 'slight-contact'
 
 function classifyPair(pair: Pair, marks: [Shape, Shape]): Evidence {
+  if (marks[0].kind === marks[1].kind) {
+    const element = elementForKind(marks[0].kind)!
+    const same = sameElementRelation(pair, element)
+    return same === 'overlap' ? element === 'wind' ? 'open-overlap' : 'closed-overlap' : same
+  }
   if (pair.contains) return 'containment'
   if (pair.overlap === 'coincident') return 'coincident'
 
@@ -27,9 +33,6 @@ function classifyPair(pair: Pair, marks: [Shape, Shape]): Evidence {
   } else if (wind === -1 && pair.intersections.length >= 2 &&
       Math.max(...pair.interior.fractions) >= fusionSettings.closedInteriorFraction) {
     return 'closed-overlap'
-  } else if (wind !== -1 && pair.overlap === 'partial') {
-    // Two open wind marks can overlap, but this phase leaves their evolution unresolved.
-    return 'open-overlap'
   }
   return 'slight-contact'
 }
@@ -118,8 +121,8 @@ export function resolveFusion(shapes: Shape[], marks: Shape[], structure: Relati
     const primary = containingShapeId ? element(containingShapeId) : null
     const secondary = primary ? sourceElements.find(item => item !== primary)! : null
     const independentReason = fusedElement ? null
-      : component.length > 2 ? 'three-or-more-marks'
-        : component.length === 2 ? 'same-element'
+      : component.length > 1 && new Set(sourceElements).size === 1 ? 'same-element'
+        : component.length > 2 ? 'three-or-more-marks'
           : evidence.length ? 'slight-contact'
             : commonBorderIds.length ? 'shared-border-only' : marks.length > 1 ? 'separate' : 'single-mark'
     const decision: FusionDecision = {
