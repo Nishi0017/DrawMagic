@@ -163,7 +163,8 @@
   border-radius: 4px;
 }
 
-#duel-timing:not([hidden]) {
+#duel-timing:not([hidden]),
+#duel-movement:not([hidden]) {
   display: block;
   margin-top: .45rem;
   color: #ddd8f7;

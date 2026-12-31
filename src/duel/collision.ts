@@ -20,6 +20,20 @@ function intersection(a: Point3, b: Point3, sphere: HitSphere, radius: number) {
   return t <= 1 ? t : Infinity
 }
 
+export function movingIntersection(a: Point3, b: Point3, sphere: HitSphere, radius: number, previous = sphere) {
+  return intersection({
+    x: a.x + sphere.x - previous.x,
+    y: a.y + sphere.y - previous.y,
+    z: a.z + sphere.z - previous.z,
+  }, b, sphere, radius)
+}
+
+interface ContactFrame {
+  previous?: readonly HitSphere[]
+  immune?: (fraction: number) => boolean
+  at?: (fraction: number) => readonly HitTarget[]
+}
+
 export function createContact(penetrating: boolean, blastRadius: number) {
   const hit = new Set<Fighter>()
   let stopped = false
@@ -39,21 +53,26 @@ export function createContact(penetrating: boolean, blastRadius: number) {
   }
 
   return {
-    sweep(a: Point3, b: Point3, radius: number, targets: readonly HitTarget[]) {
+    canHit(id: Fighter) { return !stopped && !hit.has(id) },
+    sweep(a: Point3, b: Point3, radius: number, targets: readonly HitTarget[], frame?: ContactFrame) {
       if (stopped) return []
       const contacts = targets.flatMap(target => {
         if (hit.has(target.id)) return []
-        const t = target.spheres.reduce((nearest, sphere) =>
-          Math.min(nearest, intersection(a, b, sphere, radius)), Infinity)
+        const t = target.spheres.reduce((nearest, sphere, index) =>
+          Math.min(nearest, movingIntersection(a, b, sphere, radius, frame?.previous?.[index])), Infinity)
         return Number.isFinite(t) ? [{ id: target.id, t }] : []
       }).sort((a, b) => a.t - b.t)
-      const impacts: { point: Point3; targets: Fighter[]; stop: boolean }[] = []
+      const impacts: { point: Point3; targets: Fighter[]; stop: boolean; avoided?: true }[] = []
       for (const { id, t } of contacts) {
         if (hit.has(id)) continue
         const point = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }
         hit.add(id)
+        if (frame?.immune?.(t)) {
+          impacts.push({ point, targets: [], stop: false, avoided: true })
+          continue
+        }
         lastImpact = true
-        impacts.push({ point, targets: [id, ...splash(point, targets)], stop: !penetrating })
+        impacts.push({ point, targets: [id, ...splash(point, frame?.at?.(t) ?? targets)], stop: !penetrating })
         if (!penetrating) {
           stopped = true
           break
@@ -62,10 +81,11 @@ export function createContact(penetrating: boolean, blastRadius: number) {
       return impacts
     },
     // A missed explosive spell can still reach a target near its destination.
-    finish(point: Point3, targets: readonly HitTarget[]) {
+    finish(point: Point3, targets: readonly HitTarget[], immune = false) {
       if (stopped || lastImpact || blastRadius <= 0) return null
       stopped = true
-      return { point, targets: splash(point, targets) }
+      const caught = splash(point, targets)
+      return { point, targets: immune ? [] : caught, avoided: immune && caught.length > 0 }
     },
   }
 }
@@ -82,4 +102,21 @@ export function createAim(initial: Point3, homing: boolean) {
       point.z += (current.z - snapshot.z) * t
     },
   }
+}
+
+// Predict contact on the same swept curve against the position held at roll start.
+export function forecastImpact(
+  sample: (age: number) => Point3, age: number, lifetime: number, horizon: number,
+  radius: number, blastRadius: number, target: HitTarget,
+) {
+  const contact = createContact(false, blastRadius)
+  const end = Math.min(lifetime, age + horizon)
+  const steps = Math.max(1, Math.ceil((end - age) / .0125))
+  let a = sample(age)
+  for (let i = 1; i <= steps; i++) {
+    const b = sample(age + (end - age) * i / steps)
+    if (contact.sweep(a, b, radius, [target]).length) return '弾道'
+    a = b
+  }
+  return end === lifetime && contact.finish(a, [target])?.targets.length ? '爆発範囲' : undefined
 }

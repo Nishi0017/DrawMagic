@@ -17,15 +17,19 @@ const modeLab = game.querySelector<HTMLButtonElement>('#mode-lab')!
 const modeDuel = game.querySelector<HTMLButtonElement>('#mode-duel')!
 const showDuel = createDuelHud(game)
 let inDuel = false
+let combatLocked = false
 let parchment: ReturnType<typeof setupParchment>
 const duel = createDuel(state => {
   showDuel(state, inDuel)
-  parchment.setEnabled(!inDuel || state.phase === 'fighting')
+  parchment.setEnabled(!inDuel || state.phase === 'fighting' && !combatLocked)
 })
 
 let range: ReturnType<typeof createArena> | undefined
 try {
-  range = createArena(arena, document.querySelector<HTMLOutputElement>('#target-damage')!, duel)
+  range = createArena(arena, document.querySelector<HTMLOutputElement>('#target-damage')!, duel, locked => {
+    combatLocked = locked
+    parchment.setEnabled(!inDuel || duel.state.phase === 'fighting' && !locked)
+  })
 } catch {
   arenaStatus.hidden = false
   modeDuel.disabled = true

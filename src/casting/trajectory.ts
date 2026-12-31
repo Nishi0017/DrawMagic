@@ -2,17 +2,25 @@ import { CatmullRomCurve3, MathUtils, Vector3 } from 'three'
 import type { Trajectory } from '../magic/trajectory.ts'
 import { rangeSettings as s } from './settings.ts'
 
-export function spellOrigin(center: Vector3, position: { x: number; y: number }, inkWidth: number, aspect: number) {
-  return new Vector3(center.x + position.x * inkWidth, center.y - position.y * inkWidth / aspect, center.z)
+const up = new Vector3(0, 1, 0)
+
+export function spellOrigin(center: Vector3, position: { x: number; y: number }, inkWidth: number, aspect: number, yaw = 0) {
+  return new Vector3(position.x * inkWidth, -position.y * inkWidth / aspect, 0).applyAxisAngle(up, yaw).add(center)
 }
 
-export function shotOrigin(center: Vector3, position: { x: number; y: number }, inkWidth: number, radius: number) {
+export function shotOrigin(center: Vector3, position: { x: number; y: number }, inkWidth: number, radius: number, yaw = 0) {
   const offset = MathUtils.clamp(inkWidth * 0.78, 0.54, 1.28)
-  return new Vector3(center.x + position.x * offset,
-    Math.max(s.floorClearance + radius, center.y - position.y * offset), center.z)
+  const origin = new Vector3(position.x * offset, -position.y * offset, 0).applyAxisAngle(up, yaw).add(center)
+  origin.y = Math.max(s.floorClearance + radius, origin.y)
+  return origin
 }
 
-export function makeFlight(start: Vector3, target: Vector3, path: Trajectory | null, homing: Trajectory | null, radius: number) {
+export function makeFlight(start: Vector3, target: Vector3, path: Trajectory | null, homing: Trajectory | null, radius: number, yaw = 0): CatmullRomCurve3 {
+  if (yaw) {
+    const local = makeFlight(start.clone().applyAxisAngle(up, -yaw), target.clone().applyAxisAngle(up, -yaw), path, homing, radius)
+    for (const p of local.points) p.applyAxisAngle(up, yaw)
+    return local
+  }
   const strength = path ? MathUtils.clamp(path.normalizedLength, 0.2, 2.6) / 2.6 : 0
   const dx = path?.direction.x ?? 0
   const dy = -(path?.direction.y ?? 0)

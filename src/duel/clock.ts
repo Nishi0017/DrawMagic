@@ -15,22 +15,26 @@ export function drawingRate(spent: number) {
   return rates[i] + (rates[i + 1] - rates[i]) * (spent - i)
 }
 
-function integrateSlow(from: number, duration: number) {
+function integrateSlow(from: number, duration: number, cap = 1) {
   const end = from + duration
   let area = 0
   // Integrate each linear segment, including frames that cross a knot.
   while (from < Math.min(end, normalAt)) {
     const next = Math.min(end, Math.floor(from) + 1)
-    area += (next - from) * (drawingRate(from) + drawingRate(next)) / 2
+    const a = drawingRate(from), b = drawingRate(next)
+    const width = next - from
+    if (a >= cap) area += width * cap
+    else if (b <= cap) area += width * (a + b) / 2
+    else area += width * (cap - (cap - a) ** 2 / (2 * (b - a)))
     from = next
   }
-  return area + (end - from)
+  return area + (end - from) * cap
 }
 
 export function createDuelClock() {
   let last: number | undefined
   let realSeconds = 0, gameSeconds = 0, delivered = 0
-  let spent = 0, slowUntil = 0
+  let spent = 0, slowUntil = 0, cpuSeconds = 0, capUntil = 0, cpuCap = 1
   let anchor: { x: number; y: number } | undefined
 
   function advance(now: number) {
@@ -43,7 +47,14 @@ export function createDuelClock() {
     last = now
     const slow = Math.min(dt, Math.max(0, slowUntil - realSeconds))
     const idle = dt - slow
-    gameSeconds += integrateSlow(spent, slow) + idle
+    const game = integrateSlow(spent, slow) + idle
+    const capped = Math.min(dt, Math.max(0, capUntil - realSeconds))
+    if (capped > 0) {
+      const cappedSlow = Math.min(slow, capped)
+      cpuSeconds += game - integrateSlow(spent, cappedSlow) +
+        integrateSlow(spent, cappedSlow, cpuCap) - (capped - cappedSlow) * (1 - cpuCap)
+    } else cpuSeconds += game
+    gameSeconds += game
     spent = Math.max(0, spent + slow - idle * recoveryPerSecond)
     realSeconds += dt
   }
@@ -59,6 +70,13 @@ export function createDuelClock() {
 
   return {
     get seconds() { return gameSeconds },
+    get cpuSeconds() { return cpuSeconds },
+    get cpuSlowRemaining() { return Math.max(0, capUntil - realSeconds) },
+    get cpuRate() { return Math.min(this.view.rate, realSeconds < capUntil ? cpuCap : 1) },
+    capCpu(seconds: number, rate: number) {
+      capUntil = realSeconds + seconds
+      cpuCap = rate
+    },
     get view() {
       const active = realSeconds < slowUntil
       const phase = active ? anchor ? 'drawing' : 'grace' : spent > 0 ? 'recovering' : 'normal'
@@ -66,7 +84,8 @@ export function createDuelClock() {
     },
     reset(now?: number) {
       last = now
-      realSeconds = gameSeconds = delivered = spent = 0
+      realSeconds = gameSeconds = delivered = spent = cpuSeconds = capUntil = 0
+      cpuCap = 1
       finishDrawing()
     },
     suspend(now?: number) {
@@ -104,6 +123,7 @@ export function createDuelClock() {
     finish() {
       finishDrawing()
       spent = 0
+      capUntil = 0
     },
   }
 }
