@@ -2,7 +2,8 @@ import type { ShapeKind } from '../recognition/classify.ts'
 
 export type BaseElement = 'fire' | 'water' | 'wind' | 'earth'
 export type FusionElement = keyof typeof fusionMagic
-export type Element = BaseElement | FusionElement | 'neutral'
+export type EvolvedElement = (typeof evolvedMagic)[BaseElement][number]['element']
+export type Element = BaseElement | FusionElement | EvolvedElement | 'neutral'
 export type Form = 'projectile' | 'sphere' | 'beam' | 'barrier' | 'spear' | 'enhancement' | 'ward' |
   'burst' | 'vortex' | 'wave' | 'unknown'
 
@@ -14,6 +15,13 @@ export const elementalMagic = {
   wind: { name: '風弾', form: 'projectile' },
   earth: { name: '岩弾', form: 'projectile' },
 } satisfies Record<BaseElement, Definition>
+
+export const evolvedMagic = {
+  fire: [{ element: 'flame', name: '炎' }, { element: 'inferno', name: '獄炎' }],
+  water: [{ element: 'torrent', name: '激流' }, { element: 'tsunami', name: '海嘯' }],
+  wind: [{ element: 'gale', name: '疾風' }, { element: 'tempest', name: '暴風' }],
+  earth: [{ element: 'boulder', name: '岩石' }, { element: 'terra', name: '大地' }],
+} as const satisfies Record<BaseElement, readonly [{ element: string; name: string }, { element: string; name: string }]>
 
 export const fusionMagic = {
   steam: { name: '蒸気', form: 'projectile', glow: ['#fff8ee'] },
@@ -49,6 +57,8 @@ export const neutralMagic: Partial<Record<ShapeKind, Definition>> & { unknown: D
 
 export const elementNames: Record<Element, string> = {
   fire: '火', water: '水', wind: '風', earth: '土', neutral: '無属性',
+  flame: '炎', inferno: '獄炎', torrent: '激流', tsunami: '海嘯',
+  gale: '疾風', tempest: '暴風', boulder: '岩石', terra: '大地',
   steam: '蒸気', lightning: '雷', lava: '溶岩', ice: '氷', plant: '植物', sand: '砂',
 }
 

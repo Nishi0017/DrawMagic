@@ -6,7 +6,7 @@ import { paintInk } from './parchment/paint.ts'
 import { buildField } from './casting/field.ts'
 import { createParticles } from './casting/particles.ts'
 import { createVisuals } from './casting/visuals.ts'
-import { flightPoint, makeFlight, shotOrigin } from './casting/trajectory.ts'
+import { flightPoint, makeFlight, shotOrigin, spellOrigin } from './casting/trajectory.ts'
 import { palette, rangeSettings as s } from './casting/settings.ts'
 import type { PaperArrival } from './casting/sync.ts'
 
@@ -153,7 +153,13 @@ export function createArena(canvas: HTMLCanvasElement) {
       material.dispose()
     })
     if (spell.fusion?.secondary) emit(impactPoint, accent(spell), 9, 1.8, 0.88, -1.6, 0.37)
-    switch (element) {
+    const stage = spell.evolution?.stage ?? 1
+    if (stage > 1) {
+      const waterOrEarth = spell.evolution?.baseElement === 'water' || spell.evolution?.baseElement === 'earth'
+      emit(impactPoint, element, 14 + 6 * stage, 1.45 + stage * .46, waterOrEarth ? .85 : 1.25,
+        waterOrEarth ? -3.6 : .15, .48)
+      pulse(impactPoint, element, .48 + stage * .25, .40, false, waterOrEarth)
+    } else switch (element) {
       case 'fire':
         emit(impactPoint, 'fire', 24, 2.65, 1.65, 0.8, 0.42)
         pulse(impactPoint, 'fire', 0.55 + growth * 0.94, 0.34)
@@ -277,7 +283,9 @@ export function createArena(canvas: HTMLCanvasElement) {
       return
     }
 
-    const { group, parts } = art.projectile(element, activeShots < 12 && frameMs < 26 && !reduced.matches)
+    const stage = spell.evolution?.stage ?? 1
+    const base = spell.evolution?.baseElement ?? element
+    const { group, parts } = art.projectile(element, activeShots < 12 && frameMs < 26 && !reduced.matches, spell.evolution)
     group.scale.setScalar(radius)
     group.position.copy(start)
     scene.add(group)
@@ -308,9 +316,10 @@ export function createArena(canvas: HTMLCanvasElement) {
           group.quaternion.setFromUnitVectors(modelForward, work)
         }
       }
-      parts.rotateZ(dt * (element === 'earth' ? 7.5 : 4.2))
-      if (element === 'fire') parts.scale.setScalar(0.98 + Math.sin(age * 59) * 0.11)
-      if (element === 'water') parts.scale.set(1 + Math.sin(age * 28) * 0.09, 1, 1.14)
+      const spin = base === 'earth' ? 7.5 : base === 'wind' ? 4.2 + (stage - 1) * 5.1 : 4.2 + (stage - 1) * 2.2
+      parts.rotateZ(dt * (reduced.matches && stage > 1 ? 4.2 : spin))
+      if (base === 'fire') parts.scale.setScalar(0.98 + Math.sin(age * (stage === 3 ? 45 : 59)) * 0.11)
+      if (base === 'water') parts.scale.set(1 + Math.sin(age * 28) * 0.09, 1, 1.14)
       for (let i = 0; i < tailPoints.count; i++) {
         positionAt(Math.max(0, age - i * 0.015), work)
         tailPoints.setXYZ(i, work.x, work.y, work.z)
@@ -319,8 +328,9 @@ export function createArena(canvas: HTMLCanvasElement) {
       if (age >= nextSpark) {
         nextSpark = age + (frameMs > 25 ? 0.115 : 0.046)
         const mist = element === 'steam' || element === 'sand'
-        emit(group.position, accent(spell), mist ? 4 : 2, mist ? 0.62 : 0.37,
-          element === 'fire' ? 0.44 : mist ? 0.22 : 0.03, -0.75, mist ? 0.36 : 0.21)
+        const spray = stage > 1 || mist
+        emit(group.position, accent(spell), stage > 1 ? stage * 2 : mist ? 4 : 2, spray ? 0.62 : 0.37,
+          base === 'fire' ? 0.44 : spray ? 0.22 : 0.03, base === 'water' && stage > 1 ? -3.4 : -0.75, spray ? 0.36 : 0.21)
       }
       if (!hit && age >= travel) {
         hit = true
@@ -385,23 +395,26 @@ export function createArena(canvas: HTMLCanvasElement) {
     pulse(center, first, width * 0.39, 0.28)
     animate(s.sigilWindup, age => {
       if (age < s.sigilWindup) return
-      for (const spell of spells.slice(0, s.concurrentShots)) {
+      const volleys = spells.slice(0, s.concurrentShots).flatMap(spell => {
         const behavior = spell.behavior
-        const mark = cast.analysis?.shapes.find(shape => shape.id === spell.reason.markId)
-        const origin = center.clone()
-        if (mark && spells.length > 1) {
-          origin.x += (mark.center.x / cast.sheet.width - 0.5) * width
-          origin.y -= (mark.center.y / cast.sheet.height - 0.5) * width / arrival.aspect
-        }
+        const origin = spell.launch ? spellOrigin(center, spell.launch.position, width, arrival.aspect) : center
         if (behavior?.delivery === 'barrier' || spell.form === 'barrier' || spell.form === 'ward') {
           wall(spell, origin)
-          continue
+          return []
         }
-        const laser = behavior?.delivery === 'laser' || spell.form === 'beam'
-        const shots = behavior?.shots ?? [{ position: { x: 0, y: 0 }, relativeSize: null }]
-        for (const shot of shots.slice(0, s.shotLimit)) {
-          const ringScale = 1 + (behavior?.outer.circleLayers ?? 0) * 0.17
-          const radius = Math.min(0.29, (shot.relativeSize === null ? 0.19 : 0.105 + shot.relativeSize * 0.29) * ringScale)
+        return [{
+          spell, origin, laser: behavior?.delivery === 'laser' || spell.form === 'beam',
+          shots: behavior?.shots ?? [{ position: { x: 0, y: 0 }, relativeSize: null }],
+          scale: (1 + (behavior?.outer.circleLayers ?? 0) * .17) *
+            (1 + ((spell.evolution?.stage ?? 1) - 1) * .18) * (spell.launch?.sizeScale ?? 1),
+        }]
+      })
+      const waves = Math.min(s.shotLimit, volleys.reduce((max, volley) => Math.max(max, volley.shots.length), 0))
+      for (let i = 0; i < waves && activeShots < s.concurrentShots; i++) {
+        for (const { spell, origin, laser, shots, scale } of volleys) {
+          const shot = shots[i]
+          if (!shot) continue
+          const radius = Math.min(.29, (shot.relativeSize === null ? .19 : .105 + shot.relativeSize * .29) * scale)
           fireShot(spell, shotOrigin(origin, shot.position, width, radius), radius, laser)
         }
       }

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { Vector3 } from 'three'
 import { synchronizeCasts, type PaperArrival } from '../src/casting/sync.ts'
 import { rangeSettings as s } from '../src/casting/settings.ts'
-import { flightPoint, makeFlight, shotOrigin } from '../src/casting/trajectory.ts'
+import { flightPoint, makeFlight, shotOrigin, spellOrigin } from '../src/casting/trajectory.ts'
 import type { Cast } from '../src/magic/analysis-queue.ts'
 import { describeTrajectory } from '../src/magic/trajectory.ts'
 import type { Shape } from '../src/recognition/recognize.ts'
@@ -69,4 +69,15 @@ test('transfers row, circular and asymmetric shot placements with paper y invert
   const offset = shotOrigin(start,p(-.32,.63),.86,.22)
   assert.ok(offset.x < start.x && offset.y < start.y)
   assert.ok(Math.abs(offset.y - start.y) > Math.abs(offset.x - start.x))
+})
+
+test('keeps independent spell layout separate from local satellite offsets in 3D', () => {
+  const center = new Vector3(1, 2, 3)
+  const left = spellOrigin(center, p(-.3, .2), 1.2, .6)
+  const right = spellOrigin(center, p(.3, -.2), 1.2, .6)
+  assert.ok(left.x < center.x && center.x < right.x)
+  assert.ok(left.y < center.y && center.y < right.y)
+  assert.equal(left.z, right.z)
+  assert.deepEqual(shotOrigin(left, p(0, 0), 1.2, .18), left)
+  assert.ok(shotOrigin(left, p(.25, 0), 1.2, .18).x < right.x)
 })

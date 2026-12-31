@@ -26,9 +26,18 @@ const fusionResults = { fusion: '融合', containment: '包含', independent: '�
 const fusionEvidence = {
   containment: '輪郭による完全包含', 'closed-overlap': '閉じた輪郭の交差と内部の重なり',
   'wind-through-interior': '波線が閉じた輪郭の内部を通過', coincident: '筆跡の重複',
+  tracing: '同じ筆跡のなぞり描き',
   'open-overlap': '開いた筆跡の部分的な重複',
   'slight-contact': '接触または浅い重なり',
 }
+const evolutionResults = { evolution: '属性進化', concentration: '魔力集中', independent: '独立' }
+const evolutionReasons = { tracing: 'なぞり描き', containment: '完全包含', overlap: '十分な重なり', 'slight-contact': '軽微な接触' }
+const evolutionExclusions = {
+  tracing: '同じ筆跡のなぞり描き', 'mixed-elements': '異属性を含む未対応の構成',
+  'group-overlap': 'グループ全体への重なりが不足', 'containment-priority': '完全包含を優先',
+  'slight-contact': '軽微な接触', separate: '離れている',
+}
+
 const independentReasons = {
   'same-element': '同一属性の重複', 'three-or-more-marks': '3個以上が重なる未対応の構成',
   'slight-contact': '融合に必要な重なりが不足', 'shared-border-only': '共通外周による囲みのみ',
@@ -356,8 +365,24 @@ export function setupRecognitionDebug(game: HTMLElement) {
           for (const evidence of spell.fusion.evidence) {
             rows.push(rowText('融合判定の根拠', `${fusionEvidence[evidence.reason]} · 交点 ${evidence.intersectionCount} · 内部 ${evidence.interior.fractions.map(value => Math.round(value * 100) + '%').join(' / ')}`))
           }
+        } else if (spell.evolution) {
+          const evolution = spell.evolution
+          rows.push(rowText('進化判定', `${evolutionResults[evolution.result]} · ${elementNames[evolution.baseElement]} → ${elementNames[evolution.element]}`),
+            rowText('進化段階・有効数', `第${evolution.stage}段階 · ${evolution.effectiveCount}個`),
+            rowText('進化元の図形ID', evolution.sourceShapeIds.join('、')),
+            rowText('魔力集中', evolution.concentration ? 'あり' : 'なし'))
+          if (evolution.diminishing.extraCount) rows.push(rowText('逓減強化',
+            `追加 ${evolution.diminishing.extraCount}個 · 係数 ${evolution.diminishing.weights.join('、')}`))
+          for (const evidence of evolution.evidence) {
+            rows.push(rowText('進化判定の根拠', `${evolutionReasons[evidence.relation]} · ${evidence.shapeIds.join('、')} · 交点 ${evidence.intersections}`))
+          }
+          for (const item of evolution.exclusions) rows.push(rowText('進化からの除外', `${item.shapeId} · ${evolutionExclusions[item.reason]}`))
         } else {
           rows.push(rowText('判定理由', reason.rule === 'element-mark' ? '基本属性紋' : '属性紋のない紙の図形'))
+        }
+        if (spell.launch && result.magic.spells.length > 1) {
+          const { position, sizeScale } = spell.launch
+          rows.push(rowText('独立発射の位置・サイズ', `(${position.x.toFixed(2)}, ${position.y.toFixed(2)}) · ×${sizeScale.toFixed(2)}`))
         }
         if (behavior) {
           const effects = behavior.effects.map(effect =>
@@ -384,7 +409,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
         }
       }
       for (const decision of result.magic.fusionDecisions) {
-        if (!decision.independentReason) continue
+        if (!decision.independentReason || decision.shapeIds.length > 1 && new Set(decision.sourceElements).size === 1) continue
         rows.push(rowText(`独立 · ${decision.sourceElements.map(element => elementNames[element]).join('＋')}`,
           `${independentReasons[decision.independentReason]} · ${decision.shapeIds.join('、')}`))
       }
@@ -434,7 +459,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
     const lastCast = queue.latestCast
     if (!draft && lastCast?.status !== 'ready') return
     const blob = new Blob([JSON.stringify({
-      schemaVersion: 7, sheet: draft ? sheet : null, ...draft, lastCast,
+      schemaVersion: 8, sheet: draft ? sheet : null, ...draft, lastCast,
     }, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')

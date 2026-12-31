@@ -2,6 +2,10 @@ import { CatmullRomCurve3, MathUtils, Vector3 } from 'three'
 import type { Trajectory } from '../magic/trajectory.ts'
 import { rangeSettings as s } from './settings.ts'
 
+export function spellOrigin(center: Vector3, position: { x: number; y: number }, inkWidth: number, aspect: number) {
+  return new Vector3(center.x + position.x * inkWidth, center.y - position.y * inkWidth / aspect, center.z)
+}
+
 export function shotOrigin(center: Vector3, position: { x: number; y: number }, inkWidth: number, radius: number) {
   const offset = MathUtils.clamp(inkWidth * 0.78, 0.54, 1.28)
   return new Vector3(center.x + position.x * offset,
