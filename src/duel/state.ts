@@ -1,6 +1,7 @@
 import { combatSettings } from '../magic/combat-settings.ts'
 
 export type Fighter = 'player' | 'cpu'
+export const opponentOf = (fighter: Fighter): Fighter => fighter === 'cpu' ? 'player' : 'cpu'
 export type DuelPhase = 'ready' | 'fighting' | 'victory' | 'defeat' | 'draw'
 export interface DuelState {
   round: number
@@ -11,6 +12,7 @@ export interface DuelState {
   endedAt: number | null
   damageDealt: number
   casts: number
+  cpuCasts: number
 }
 export interface DuelHit { target: Fighter; damage: number }
 const maximum = combatSettings.duelHp
@@ -18,7 +20,7 @@ const maximum = combatSettings.duelHp
 export function createDuel(onChange: (state: DuelState) => void) {
   const fresh = (round: number): DuelState => ({
     round, phase: 'ready', hp: { player: maximum, cpu: maximum }, maxHp: maximum,
-    startedAt: null, endedAt: null, damageDealt: 0, casts: 0,
+    startedAt: null, endedAt: null, damageDealt: 0, casts: 0, cpuCasts: 0,
   })
   let state = fresh(0)
   const active = (round: number) => state.phase === 'fighting' && state.round === round
@@ -35,9 +37,9 @@ export function createDuel(onChange: (state: DuelState) => void) {
     start(now: number) {
       if (state.phase === 'ready') update({ ...state, phase: 'fighting', startedAt: now })
     },
-    cast(round: number) {
+    cast(round: number, fighter: Fighter = 'player') {
       if (!active(round)) return false
-      update({ ...state, casts: state.casts + 1 })
+      update(fighter === 'cpu' ? { ...state, cpuCasts: state.cpuCasts + 1 } : { ...state, casts: state.casts + 1 })
       return true
     },
     // Resolve a simulation step as a batch so simultaneous KOs are symmetric.

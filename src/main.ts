@@ -64,7 +64,7 @@ function enterMode(nextDuel: boolean) {
   parchment.reset()
   recognition.reset()
   duel.prepare()
-  if (inDuel) duel.start(performance.now())
+  if (inDuel) duel.start(0)
   range?.setMode(inDuel)
 }
 
