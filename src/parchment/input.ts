@@ -1,8 +1,12 @@
 import type { PaperArrival } from '../casting/sync.ts'
+import type { Cast } from '../magic/analysis-queue.ts'
+import { castingTiming, createCastTimeline } from '../casting/timing.ts'
+import { createCastArt } from './cast-art.ts'
 import { createPaperSway, toPaperLocal, type PaperPose } from './sway.ts'
 import { canvasSize } from '../canvas-size.ts'
-import { flightPose, flightTiming, liftSettings, paintLift, peelPose } from './lift.ts'
-import { makeGrain, paintInk, paintPaper } from './paint.ts'
+import { flightPose, liftSettings, paintLift, peelPose } from './lift.ts'
+import { paintInk } from './paint.ts'
+import { makePaperSkins, visualRandom } from './skins.ts'
 import {
   canReleaseSheet, clipToSheet, fitSheet, isOnSheet, peelThreshold,
   type InkPoint, type Sheet, type Stroke,
@@ -18,8 +22,16 @@ export interface InkActivity {
   end(event: PointerEvent): void
 }
 
+export interface PaperCasting {
+  read(sheet: Sheet): Cast | undefined
+  observe(): void
+  launch(cast: Cast, arrival: PaperArrival): boolean
+  finish(sheet: Sheet): void
+  clock(now: number): number
+}
+
 export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onSheetChange: (sheet?: Sheet) => void,
-  activity?: InkActivity) {
+  casting: PaperCasting, activity?: InkActivity) {
   const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
   const bed = panel.querySelector<HTMLElement>('.paper-bed')!
   const surface = panel.querySelector<HTMLElement>('.paper-surface')!
@@ -28,7 +40,14 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   const clear = panel.querySelector<HTMLButtonElement>('#clear')!
   const status = panel.querySelector<HTMLElement>('#paper-status')!
   const ctx = paper.getContext('2d')!
-  const grain = makeGrain()
+  const skins = makePaperSkins()
+  const decoration = visualRandom(crypto.getRandomValues(new Uint32Array(1))[0])
+  let skin = Math.floor(decoration() * skins.length)
+  function newSkin() {
+    skin = (skin + 1 + Math.floor(decoration() * (skins.length - 1))) % skins.length
+    paper.dataset.skin = String(skin)
+  }
+  paper.dataset.skin = String(skin)
   const sway = createPaperSway()
   let pose: PaperPose = { x: 0, y: 0, angle: 0 }
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -73,7 +92,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
       paper.height = pixels.height
     }
     ctx.setTransform(pixels.width / size.width, 0, 0, pixels.height / size.height, 0, 0)
-    paintPaper(ctx, size, grain)
+    ctx.drawImage(skins[skin], 0, 0, size.width, size.height)
     if (!sheet) return
     for (const stroke of sheet.strokes) paintInk(ctx, sheet, size, stroke.points, 0)
     if (gesture?.kind === 'ink') {
@@ -138,77 +157,127 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     source.height = paper.height
     source.getContext('2d')!.drawImage(paper, 0, 0)
     const size = viewport()
-    const bedBox = bed.getBoundingClientRect()
-    const arenaBox = arena.getBoundingClientRect()
-    const center = bedBox.top + bedBox.height / 2
-    const boundary = arenaBox.bottom - center
-    const target = arenaBox.top + arenaBox.height * liftSettings.arrivalPosition - center
+    let boundary = 0
+    let target = 0
+    let viewWidth = 0
+    let viewHeight = 0
+    function positionFlight() {
+      viewWidth = innerWidth
+      viewHeight = innerHeight
+      const bedBox = bed.getBoundingClientRect()
+      const arenaBox = arena.getBoundingClientRect()
+      const center = bedBox.top + bedBox.height / 2
+      boundary = arenaBox.bottom - center
+      target = arenaBox.top + arenaBox.height * liftSettings.arrivalPosition - center
+      overlay.style.left = `${(bedBox.width - size.width) / 2}px`
+      overlay.style.top = `${(bedBox.height - size.height) / 2}px`
+    }
     const initial = peelPose(distance, size.height)
     const reduced = reducedMotion.matches
-    const { travel, hold, fade } = flightTiming(reduced)
-    const litInk = document.createElement('canvas')
-    litInk.width = source.width
-    litInk.height = source.height
-    const light = litInk.getContext('2d')!
-    light.setTransform(source.width / size.width, 0, 0, source.height / size.height, 0, 0)
-    for (const stroke of sentSheet.strokes) {
-      paintInk(light, sentSheet, size, stroke.points, 0, true, true)
-    }
-
+    const art = createCastArt(overlay, skins[skin], sentSheet, size, decoration)
     overlay.classList.add('paper-flight')
+    overlay.dataset.castPhase = 'travel'
     overlay.style.width = `${size.width}px`
     overlay.style.height = `${size.height}px`
     bed.append(overlay)
+    positionFlight()
     peelView = undefined
     stopReturn()
+    const scaleRaster = (scale: number) => {
+      overlay.width = Math.max(1, Math.ceil(source.width * scale))
+      overlay.height = Math.max(1, Math.ceil(source.height * scale))
+    }
+    scaleRaster(initial.scale)
     paintLift(overlay, source, initial)
     const start = performance.now()
-    let arrival: PaperArrival | undefined
-    let arrivedAt = 0
-    let failureShown = false
-    let waited = 0
-    let previous = start
+    const timeline = createCastTimeline(start)
+    let result: Cast | undefined
+    let performanceInput: { complexity: number; success: boolean } | undefined
+    let observed = false
+    let settled = false
+    let failed = false
+    let endedAt = 0
+    let arrived = false
+
     function animate(now: number) {
-      if (arrival?.waiting && waited < liftSettings.maxMagicWaitMs) {
-        waited += Math.min(liftSettings.maxMagicWaitMs - waited, now - previous)
-      }
-      previous = now
-      let elapsed = arrival ? travel + Math.max(0, now - arrivedAt - waited) : Math.max(0, now - start)
-      if (!arrival && elapsed >= travel) {
-        // Keep the arrival and fade visible even when a frame stalls during travel.
-        arrivedAt = now
-        elapsed = travel
-        paintLift(overlay, source, flightPose(initial, boundary, target, size.width, travel, reduced))
-        const rect = overlay.getBoundingClientRect()
-        const view = arena.getBoundingClientRect()
-        arrival = {
-          sheet: sentSheet,
-          x: (rect.x + rect.width / 2 - view.x) / view.width,
-          y: (rect.y + rect.height / 2 - view.y) / view.height,
-          width: rect.width / view.width,
-          aspect: size.width / size.height,
-          waiting: false,
-        }
-        panel.dispatchEvent(new CustomEvent('parchment:arrive', { bubbles: true, detail: arrival }))
-      }
-      const outcome = arrival?.activation?.result
-      const lit = outcome === 'success' || outcome === 'partial'
-      if (lit && arrival?.color) overlay.style.setProperty('--flight-light', arrival.color)
-      if (!failureShown && outcome === 'failed') {
-        failureShown = true
-        overlay.classList.add('is-failed')
-        if (latestSent === sentSheet && !sheet) status.textContent = '発動失敗。次の白紙に描けます。'
-      }
-      if (elapsed >= travel + hold + fade) {
-        overlay.remove()
-        flights.delete(overlay)
+      if (document.hidden) {
+        flights.set(overlay, requestAnimationFrame(animate))
         return
       }
-      paintLift(overlay, source, flightPose(initial, boundary, target, size.width, elapsed, reduced), lit ? litInk : undefined)
+      if (viewWidth !== innerWidth || viewHeight !== innerHeight) {
+        positionFlight()
+        if (arrived) overlay.style.transform = `translateY(${target}px) scale(${liftSettings.arrivalScale})`
+      }
+      if (settled) {
+        const exit = ((failed ? now : casting.clock(now)) - endedAt)
+          / (failed ? castingTiming.failure : castingTiming.release)
+        if (exit >= 1) {
+          overlay.remove()
+          flights.delete(overlay)
+          return
+        }
+        art.floating(1, now - start, reduced, exit, failed)
+      } else {
+        if (!result) {
+          const analyzed = casting.read(sentSheet)
+          if (analyzed) {
+            result = analyzed
+            art.resolve(result)
+            performanceInput = {
+              complexity: result.analysis?.evaluation.complexity ?? 0,
+              success: result.analysis?.magic.spells.some(spell => spell.combat.activation.success) ?? false,
+            }
+          }
+        }
+        const step = timeline.step(now, performanceInput)
+        if (step.phase === 'travel') {
+          paintLift(overlay, source, flightPose(initial, boundary, target, now - start, reduced))
+        } else {
+          if (!arrived) {
+            arrived = true
+            scaleRaster(liftSettings.arrivalScale)
+            paintLift(overlay, source, flightPose(initial, boundary, target, liftSettings.travelMs, reduced))
+          }
+          if (step.phase === 'dissolve') art.dissolve(step.progress, reduced)
+          else {
+            art.floating(step.progress, now - start, reduced)
+            if (!observed && performanceInput?.success) {
+              observed = true
+              casting.observe()
+            }
+            if (step.phase === 'ready' && result) {
+              const rect = overlay.getBoundingClientRect()
+              const view = arena.getBoundingClientRect()
+              settled = casting.launch(result, {
+                sheet: sentSheet,
+                x: (rect.x + rect.width * art.focus.x - view.x) / view.width,
+                y: (rect.y + rect.height * art.focus.y - view.y) / view.height,
+                width: rect.width / view.width,
+                aspect: size.width / size.height,
+              })
+              if (settled) {
+                endedAt = casting.clock(now)
+                art.floating(1, now - start, reduced, .015)
+              }
+            } else if (step.phase === 'failed') {
+              failed = settled = true
+              endedAt = now
+              if (latestSent === sentSheet && !sheet) status.textContent = '発動失敗。次の白紙に描けます。'
+            }
+            if (settled) {
+              timeline.finish()
+              casting.finish(sentSheet)
+            }
+          }
+        }
+        const phase = settled ? failed ? 'failed' : 'released' : step.phase === 'ready' ? 'ink' : step.phase
+        if (overlay.dataset.castPhase !== phase) overlay.dataset.castPhase = phase
+      }
       flights.set(overlay, requestAnimationFrame(animate))
     }
     flights.set(overlay, requestAnimationFrame(animate))
 
+    newSkin()
     sheet = undefined
     nextId = 0
     repaint()
@@ -395,8 +464,17 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   window.addEventListener('blur', interrupt)
   document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt() })
 
+  function cancelFlights() {
+    for (const [overlay, id] of flights) {
+      cancelAnimationFrame(id)
+      overlay.remove()
+    }
+    flights.clear()
+  }
+
   return {
     updateSway,
+    cancelFlights,
     setEnabled(next: boolean) {
       if (next === enabled) return
       enabled = next
@@ -408,11 +486,8 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     reset() {
       cancelGesture()
       updateSway(0, Infinity)
-      for (const [overlay, id] of flights) {
-        cancelAnimationFrame(id)
-        overlay.remove()
-      }
-      flights.clear()
+      cancelFlights()
+      newSkin()
       sheet = latestSent = undefined
       firstTime = nextId = 0
       status.textContent = ''

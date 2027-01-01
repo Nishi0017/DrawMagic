@@ -1,4 +1,4 @@
-import { synchronizeCasts, type PaperArrival } from './casting/sync.ts'
+import { synchronizeCasts } from './casting/sync.ts'
 import type { Cast } from './magic/analysis-queue.ts'
 import type { Sheet } from './parchment/sheet.ts'
 import { createArena } from './arena.ts'
@@ -19,8 +19,13 @@ const showDuel = createDuelHud(game)
 let inDuel = false
 let combatLocked = false
 let parchment: ReturnType<typeof setupParchment>
+const sync = synchronizeCasts()
 const duel = createDuel(state => {
   showDuel(state, inDuel)
+  if (inDuel && state.phase !== 'fighting') {
+    sync.reset()
+    parchment.cancelFlights()
+  }
   parchment.setEnabled(!inDuel || state.phase === 'fighting' && !combatLocked)
 })
 
@@ -44,31 +49,29 @@ function resizeArena() {
 
 new ResizeObserver(resizeArena).observe(arena)
 window.addEventListener('resize', resizeArena)
-const createSync = () => synchronizeCasts((cast, arrival) => range?.cast(cast, arrival))
-let sync = createSync()
-let sentSheets = new WeakSet<Sheet>()
 game.addEventListener('parchment:send', event => {
-  sentSheets.add((event as CustomEvent<Sheet>).detail)
+  sync.send((event as CustomEvent<Sheet>).detail)
   range?.releaseDrawing()
-})
-game.addEventListener('parchment:arrive', event => {
-  const arrival = (event as CustomEvent<PaperArrival>).detail
-  if (sentSheets.has(arrival.sheet)) sync.arrive(arrival)
 })
 game.addEventListener('magic:cast', event => {
   const cast = (event as CustomEvent<Cast & { sourceSheet: Sheet }>).detail
-  if (sentSheets.has(cast.sourceSheet)) sync.accept(cast.sourceSheet, cast)
+  sync.accept(cast.sourceSheet, cast)
 })
 const recognition = setupRecognitionDebug(game)
 game.querySelector('#analysis-toggle')!.addEventListener('click', () => range?.updateTiming())
-parchment = setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, recognition.update, range?.inkActivity)
+parchment = setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, recognition.update, {
+  read: sync.read,
+  finish: sync.finish,
+  observe: () => range?.observeCast(),
+  launch: (cast, arrival) => range?.cast(cast, arrival) ?? true,
+  clock: now => inDuel ? range?.gameMs ?? now : now,
+}, range?.inkActivity)
 
 function enterMode(nextDuel: boolean) {
   inDuel = nextDuel
   modeLab.setAttribute('aria-pressed', String(!inDuel))
   modeDuel.setAttribute('aria-pressed', String(inDuel))
-  sentSheets = new WeakSet()
-  sync = createSync()
+  sync.reset()
   parchment.reset()
   recognition.reset()
   duel.prepare()

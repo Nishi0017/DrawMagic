@@ -1,52 +1,5 @@
 import { fitSheet, type InkPoint, type Sheet, type Size } from './sheet.ts'
 
-export function makeGrain() {
-  const tile = document.createElement('canvas')
-  tile.width = tile.height = 96
-  const ctx = tile.getContext('2d')!
-  const pixels = ctx.createImageData(96, 96)
-  let seed = 71
-  for (let i = 0; i < pixels.data.length; i += 4) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    const light = seed >>> 24
-    pixels.data[i] = light > 128 ? 255 : 81
-    pixels.data[i + 1] = light > 128 ? 239 : 45
-    pixels.data[i + 2] = light > 128 ? 198 : 20
-    pixels.data[i + 3] = Math.abs(light - 128) / 8
-  }
-  ctx.putImageData(pixels, 0, 0)
-  return tile
-}
-
-export function paintPaper(ctx: CanvasRenderingContext2D, { width, height }: Size, grain: HTMLCanvasElement) {
-  const base = ctx.createRadialGradient(width * 0.48, height * 0.43, 0, width * 0.48, height * 0.43, Math.max(width, height) * 0.72)
-  base.addColorStop(0, '#fff0cd')
-  base.addColorStop(0.7, '#e7c898')
-  base.addColorStop(1, '#ad7545')
-  ctx.fillStyle = base
-  ctx.fillRect(0, 0, width, height)
-  ctx.fillStyle = ctx.createPattern(grain, 'repeat')!
-  ctx.fillRect(0, 0, width, height)
-
-  ctx.strokeStyle = '#89572965'
-  ctx.lineWidth = 1
-  ctx.strokeRect(5.5, 5.5, width - 11, height - 11)
-  ctx.strokeStyle = '#fff2cd84'
-  ctx.strokeRect(8.5, 8.5, width - 17, height - 17)
-
-  ctx.fillStyle = '#885b367c'
-  for (const x of [13, width - 13]) {
-    for (const y of [13, height - 13]) {
-      ctx.beginPath()
-      ctx.moveTo(x, y - 4)
-      ctx.lineTo(x + 3, y)
-      ctx.lineTo(x, y + 4)
-      ctx.lineTo(x - 3, y)
-      ctx.fill()
-    }
-  }
-}
-
 export function paintInk(ctx: CanvasRenderingContext2D, sheet: Sheet, viewport: Size, points: InkPoint[], start: number, finish = true, light: boolean | { tint: string; halo: string; width?: number; blur?: number } = false) {
   const fit = fitSheet(sheet, viewport)
   ctx.save()

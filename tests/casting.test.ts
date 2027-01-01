@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Vector3 } from 'three'
-import { synchronizeCasts, type PaperArrival } from '../src/casting/sync.ts'
+import { synchronizeCasts } from '../src/casting/sync.ts'
+import { createDuel } from '../src/duel/state.ts'
 import { rangeSettings as s } from '../src/casting/settings.ts'
 import { flightPoint, makeFlight, shotOrigin, spellOrigin } from '../src/casting/trajectory.ts'
 import type { Cast } from '../src/magic/analysis-queue.ts'
@@ -9,24 +10,50 @@ import { describeTrajectory } from '../src/magic/trajectory.ts'
 import type { Shape } from '../src/recognition/recognize.ts'
 import { makeSheet, point as p } from './evaluation-fixtures.ts'
 
-test('paper arrival and analysis match by identity in both orders even with identical strokes', () => {
+test('accepts independent pending papers once and discards finished or previous-round results', () => {
   const paperA = makeSheet([p(120, 60)]), paperB = makeSheet([p(120, 60)])
-  const called: [number, PaperArrival][] = []
-  const sync = synchronizeCasts((cast, arrival) => called.push([cast.id, arrival]))
+  const sync = synchronizeCasts()
   const ready = (id: number, sheet: typeof paperA): Cast => ({ id, sheet: structuredClone(sheet), status: 'ready' })
-  const left = { sheet: paperA, x: 0.3, y: 0.6, width: 0.35, aspect: 1.4, waiting: false }
-  const right = { ...left, sheet: paperB, x: 0.7 }
-  sync.arrive(left)
-  assert.ok(left.waiting)
+  sync.send(paperA)
+  sync.send(paperB)
   sync.accept(paperB, ready(2, paperB))
-  assert.deepEqual(called, [])
-  sync.arrive(right)
+  assert.equal(sync.read(paperA), undefined)
+  assert.equal(sync.read(paperB)?.id, 2)
   sync.accept(paperA, ready(1, paperA))
+  sync.accept(paperA, ready(9, paperA))
+  assert.equal(sync.read(paperA)?.id, 1)
+  sync.finish(paperA)
   sync.accept(paperA, ready(1, paperA))
-  sync.arrive(right)
-  assert.equal(left.waiting, false)
-  assert.equal(right.waiting, false)
-  assert.deepEqual(called, [[2, right], [1, left]])
+  assert.equal(sync.read(paperA), undefined)
+  sync.reset()
+  sync.accept(paperB, ready(2, paperB))
+  assert.equal(sync.read(paperB), undefined)
+  const rematch = structuredClone(paperB)
+  sync.send(rematch)
+  sync.accept(rematch, ready(1, rematch))
+  assert.equal(sync.read(rematch)?.id, 1)
+})
+
+test('settlement invalidates an air-drawn paper across a rematch', () => {
+  const sync = synchronizeCasts()
+  const duel = createDuel(state => {
+    if (state.phase !== 'fighting') sync.reset()
+  })
+  const paper = makeSheet([p(120, 60)])
+  const ready: Cast = { id: 1, sheet: paper, status: 'ready' }
+  duel.start(0)
+  const previousRound = duel.state.round
+  sync.send(paper)
+  sync.accept(paper, ready)
+  duel.hit(previousRound, [{ target: 'cpu', damage: 300 }], 250)
+  assert.equal(duel.state.phase, 'victory')
+  assert.equal(sync.read(paper), undefined)
+  duel.prepare()
+  duel.start(0)
+  sync.accept(paper, ready)
+  assert.equal(sync.read(paper), undefined)
+  assert.equal(duel.cast(previousRound), false)
+  assert.equal(duel.state.casts, 0)
 })
 
 const mark = { center: p(100, 100), size: { width: 100, height: 100 } } as Shape

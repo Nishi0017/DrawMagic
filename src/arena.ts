@@ -2,7 +2,7 @@ import * as T from 'three'
 import type { Cast } from './magic/analysis-queue.ts'
 import type { BasicMagic } from './magic/generate.ts'
 import type { Element } from './magic/definitions.ts'
-import { paintInk } from './parchment/paint.ts'
+import { castStrength } from './parchment/cast-art.ts'
 import { buildField } from './casting/field.ts'
 import { createParticles } from './casting/particles.ts'
 import { createVisuals } from './casting/visuals.ts'
@@ -57,8 +57,6 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   const timing = arena.querySelector<HTMLOutputElement>('#duel-timing')!
   const movementDebug = arena.querySelector<HTMLOutputElement>('#duel-movement')!
   const dodgeFlash = arena.querySelector<HTMLElement>('#just-dodge')!
-  const waitingLaunches: (() => void)[] = []
-  const waitingCasts: { cast: Cast; arrival: PaperArrival }[] = []
   const cpuVisuals = createCpuVisuals(scene)
   const playerPosition = new T.Vector3(s.camera.x, 1.52, s.camera.z - 1.46)
   const positions = createDuelPositions(playerPosition.clone(), wizard.root.position.clone())
@@ -155,7 +153,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   const art = createVisuals()
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const animations: Animation[] = []
-  let frame = 0, previous = 0, activeShots = 0, activeSigils = 0
+  let frame = 0, previous = 0, activeShots = 0
+  let castRecoil = 0, castRecoilAt = -Infinity
   let removeLabWall: (() => void) | undefined
   let targetPulse = 0, targetColor = new T.Color('#fff1dd')
   let frameMs = 16.7
@@ -273,10 +272,6 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       }
     }
     if (fighting) {
-      if (!locked) {
-        for (const entry of waitingCasts.splice(0)) cast(entry.cast, entry.arrival)
-        for (const launch of waitingLaunches.splice(0)) launch()
-      }
       const upcoming = Math.max(0, ...pendingHits.filter(hit => hit.target === 'cpu').map(hit => hit.damage))
       if (stagger.cpu.apply(upcoming, cpuTo)) {
         motionFor.cpu.interrupt(cpuTo)
@@ -350,9 +345,18 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       for (const id of ['player', 'cpu'] as const) barrierVisuals.update(id, barriers.get(id, clock.seconds), pose, clock.seconds,
         reduced.matches, frameMs > 25 || renderRatio < requestedRatio)
     }
+    if (!duelMode && castRecoilAt !== -Infinity) {
+      const t = Math.min(1, (now / 1000 - castRecoilAt) / .19)
+      const recoil = reduced.matches ? 0 : castRecoil * Math.sin(Math.PI * t) * (1 - t)
+      camera.position.set(s.camera.x, s.camera.y + recoil * .29, s.camera.z + recoil)
+      camera.lookAt(0, 1.28, -7.4)
+      camera.updateMatrixWorld()
+      camera.getWorldDirection(forward)
+      if (t >= 1) castRecoilAt = -Infinity
+    }
     renderer.render(scene, camera)
     frame = animations.length || particles.active || targetPulse || cpuReaction || falling ||
-      playerDamageFor || !playerDamageLabel.hidden || (duelMode && duel.state.phase === 'fighting')
+      playerDamageFor || !playerDamageLabel.hidden || (!duelMode && castRecoilAt !== -Infinity) || (duelMode && duel.state.phase === 'fighting')
       ? requestAnimationFrame(tick) : 0
   }
 
@@ -366,7 +370,9 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     }
     const shake = reduced.matches ? 0 : redFor * .13
     const { angle } = positions.pose
+    const kick = Math.max(0, 1 - (clock.seconds - castRecoilAt) / .19)
     const recoil = reduced.matches ? 0 : barrierVisuals.recoil(clock.seconds)
+      + castRecoil * Math.sin(Math.PI * kick) * kick
     camera.position.set(playerPosition.x + Math.sin(angle) * (1.46 + recoil),
       s.camera.y - .23 * Math.abs(tilt) + Math.cos(gameMs / 17) * shake * .45 + recoil * .29,
       playerPosition.z + Math.cos(angle) * (1.46 + recoil))
@@ -797,77 +803,31 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   }
   const modelForward = new T.Vector3(0, 0, -1)
 
-  function makeSigil(cast: Cast, strokes: Set<number>, arrival: PaperArrival, anchor: () => T.Vector3, width: number, element: Element) {
-    if (activeSigils >= s.sigilLimit) return
-    const ink = document.createElement('canvas')
-    ink.width = Math.round(Math.min(512, 512 * arrival.aspect))
-    ink.height = Math.max(1, Math.round(ink.width / arrival.aspect))
-    const ctx = ink.getContext('2d')!
-    const size = { width: ink.width, height: ink.height }
-    for (const stroke of cast.sheet.strokes) {
-      if (strokes.has(stroke.id)) paintInk(ctx, cast.sheet, size, stroke.points, 0, true, true)
-    }
-    const texture = new T.CanvasTexture(ink)
-    texture.colorSpace = T.SRGBColorSpace
-    const material = new T.MeshBasicMaterial({
-      map: texture, color: palette[element].hue, opacity: 0.95, transparent: true, depthWrite: false, toneMapped: false,
-      blending: T.AdditiveBlending,
-    })
-    const geometry = new T.PlaneGeometry(width, width / arrival.aspect)
-    const sigil = new T.Mesh(geometry, material)
-    sigil.position.copy(anchor())
-    sigil.quaternion.copy(camera.quaternion)
-    scene.add(sigil)
-    if (duelMode) {
+  function observeCast() {
+    if (duelMode && duel.state.phase === 'fighting' && !document.hidden) {
       cpuMovement.observe(clock.cpuSeconds)
       cpuGuard.observe(clock.cpuSeconds)
     }
-    activeSigils++
-    animate(s.sigilSeconds, age => {
-      sigil.position.copy(anchor())
-      if (duelMode) sigil.quaternion.copy(camera.quaternion)
-      material.opacity = Math.min(1, 0.36 + age * 7, (s.sigilSeconds - age) * 3.1)
-      sigil.scale.setScalar(1 + age * 0.19)
-    }, () => {
-      sigil.removeFromParent()
-      geometry.dispose()
-      texture.dispose()
-      material.dispose()
-      activeSigils--
-    })
   }
 
   function cast(cast: Cast, arrival: PaperArrival) {
-    if (duelMode && (document.hidden || locked)) {
-      if (duel.state.phase === 'fighting') waitingCasts.push({ cast, arrival })
-      return
-    }
+    if (document.hidden || duelMode && (locked || duel.state.phase !== 'fighting')) return false
     const spells = cast.analysis?.magic.spells.filter(spell => spell.combat.activation.success) ?? []
-    if (!spells.length) return
-    const round = duel.state.round
-    if (duelMode && !duel.cast(round)) return
+    if (!spells.length) return false
+    if (duelMode && !duel.cast(duel.state.round)) return false
     const width = Math.max(0.48, Math.min(1.38, arrival.width * camera.aspect * 4.7 * Math.tan(T.MathUtils.degToRad(camera.fov / 2))))
     const offset = new T.Vector3(arrival.x * 2 - 1, 1 - arrival.y * 2, 0.32).unproject(camera)
       .sub(camera.position).normalize()
     const center = camera.position.clone().addScaledVector(offset, 2.35 / Math.max(0.2, forward.dot(offset)))
-    const first = appearance(spells[0])
-    arrival.color = palette[first].hue
-    const up = new T.Vector3(0, 1, 0)
-    const local = center.clone().sub(playerPosition).applyAxisAngle(up, -positions.pose.angle)
-    const anchor = () => duelMode ? local.clone().applyAxisAngle(up, positions.pose.angle).add(playerPosition) : center
-    makeSigil(cast, new Set(spells.flatMap(spell => spell.usedStrokeIds)), arrival, anchor, width, first)
-    // Start the handoff with a short paper-sized flash and a shower of ink light.
-    for (let i = 0; i < 5; i++) {
-      work.copy(center).add(new T.Vector3((i - 2) * width * 0.19, ((i % 2) - 0.5) * width / arrival.aspect * 0.6, 0.04))
-      emit(work, first, 5, 0.72, 0.63, -1.8, 0.41)
+    launchSpells(spells, center, width, arrival.aspect, 'player', cast.analysis?.shapes ?? [])
+    const strength = castStrength(cast)
+    const first = spells[0].element
+    emit(center, first, Math.round(6 + strength * 16), .32 + strength * .44, .38, -1.8, .24)
+    if (!reduced.matches) {
+      castRecoil = .044 + strength * .084
+      castRecoilAt = duelMode ? clock.seconds : performance.now() / 1000
     }
-    pulse(center, first, width * 0.39, 0.28)
-    animate(s.sigilWindup, age => {
-      if (age < s.sigilWindup || duelMode && !duel.active(round)) return
-      const launch = () => launchSpells(spells, anchor(), width, arrival.aspect, 'player', cast.analysis?.shapes ?? [])
-      if (duelMode && locked) waitingLaunches.push(launch)
-      else launch()
-    })
+    return true
   }
 
   function launchSpells(spells: BasicMagic[], center: T.Vector3, width: number, aspect: number, caster: Fighter, shapes: readonly Shape[]) {
@@ -934,7 +894,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     barriers.clear()
     barrierVisuals.clear()
     cpuGuard.reset()
-    waitingCasts.length = waitingLaunches.length = 0
+    castRecoilAt = -Infinity
+    castRecoil = 0
     forecasts.clear()
     hitTargets.cpu = hitTargets.player = []
     particles.clear()
@@ -1059,7 +1020,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     },
   }
   return {
-    resize, cast, setMode, inkActivity, updateTiming,
+    resize, cast, setMode, inkActivity, updateTiming, observeCast,
+    get gameMs() { return clock.seconds * 1000 },
     releaseDrawing() {
       if (acceptsInk()) breakInk(performance.now())
     },
