@@ -4,6 +4,8 @@ export const castingTiming = {
   complexityMs: 5,
   dissolveMin: 80,
   dissolveExtra: 100,
+  minimumVisibleDissolve: .12,
+  fallbackDissolve: .55,
   minimumInk: 60,
   release: 200,
   failure: 160,
@@ -17,6 +19,7 @@ export function castTime(complexity: number) {
 export function createCastTimeline(start: number) {
   const travelEnd = start + castingTiming.travel
   let dissolveEnd: number | undefined
+  let dissolveVisible = false
   let inkSince: number | undefined
   let resultSince: number | undefined
   let finished = false
@@ -29,7 +32,14 @@ export function createCastTimeline(start: number) {
       dissolveEnd ??= travelEnd + castingTiming.dissolveMin
         + (result ? (castTime(result.complexity) - castingTiming.minimum) * castingTiming.dissolveExtra / 500 : 0)
       if (now < dissolveEnd) {
-        return { phase: 'dissolve', progress: (now - travelEnd) / (dissolveEnd - travelEnd) } as const
+        const progress = (now - travelEnd) / (dissolveEnd - travelEnd)
+        dissolveVisible ||= progress >= castingTiming.minimumVisibleDissolve
+        return { phase: 'dissolve', progress } as const
+      }
+      if (!dissolveVisible) {
+        // A late frame must show an actual paper edge dissolving before the paper can disappear.
+        dissolveVisible = true
+        return { phase: 'dissolve', progress: castingTiming.fallbackDissolve } as const
       }
       inkSince ??= now
       const chargeSince = Math.max(inkSince, resultSince ?? inkSince)
