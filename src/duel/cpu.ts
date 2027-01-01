@@ -21,6 +21,7 @@ export function createCpu(
   analyze: (request: AnalysisRequest) => void,
   fire: (sheet: Sheet, result: AnalysisResult, round: number) => void,
   random: () => number = Math.random,
+  chooseDefense?: () => CpuRecipe | undefined,
 ) {
   let phase: CpuPhase = 'stopped', round = -1, age = 0, duration = 0
   let recipe: CpuRecipe | null = null, previous: CpuRecipe | null = null, sheet: Sheet | null = null
@@ -73,7 +74,7 @@ export function createCpu(
         age += consumed
         if (age < duration) break
         if (phase === 'idle') {
-          recipe = chooseRecipe(random, previous)
+          recipe = chooseDefense?.() ?? chooseRecipe(random, previous)
           previous = recipe
           sheet = cpuSheet(recipe, random)
           enter('prepare', s.preparation)

@@ -8,9 +8,12 @@ import { createParticles } from './casting/particles.ts'
 import { createVisuals } from './casting/visuals.ts'
 import { flightPoint, shotOrigin, spellOrigin } from './casting/trajectory.ts'
 import { palette, rangeSettings as s } from './casting/settings.ts'
-import { createAim, createContact, forecastImpact, type HitSphere, type HitTarget, type Point3 } from './duel/collision.ts'
+import { createAim, forecastImpact, type ContactFrame, type HitSphere, type HitTarget, type Point3 } from './duel/collision.ts'
 import { opponentOf, type createDuel, type DuelHit, type Fighter } from './duel/state.ts'
 import { createCpu } from './duel/cpu.ts'
+import { createCpuGuard } from './duel/cpu-guard.ts'
+import { barrierDimensions, barrierPose, createBarriers, createGuardedContact, spellAffinity, type GuardResult } from './duel/barrier.ts'
+import { createBarrierVisuals } from './casting/barrier-visuals.ts'
 import { createCpuVisuals } from './duel/cpu-visuals.ts'
 import { createDuelClock } from './duel/clock.ts'
 import { createDuelPositions, createMotion, createStagger, movementSettings as motion, tangentialDistance, type Direction } from './duel/movement.ts'
@@ -57,7 +60,11 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   const cpuVisuals = createCpuVisuals(scene)
   const playerPosition = new T.Vector3(s.camera.x, 1.52, s.camera.z - 1.46)
   const positions = createDuelPositions(playerPosition.clone(), wizard.root.position.clone())
-  const cpuMovement = createCpuMovement('NORMAL')
+  const difficulty = 'NORMAL'
+  const cpuMovement = createCpuMovement(difficulty)
+  const cpuGuard = createCpuGuard(difficulty)
+  const barriers = createBarriers()
+  const barrierVisuals = createBarrierVisuals(scene, arena)
   const motionFor = { player: createMotion(), cpu: createMotion(cpuMovement.profile.speed) }
   const stagger = {
     player: createStagger(combatSettings.stagger.minDamage, combatSettings.stagger.seconds),
@@ -139,12 +146,14 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     emit(center, element, 17, 1.3, .45, -.8, .32)
     pulse(center, element, .95, .25)
     launchSpells(spells, center, cpuVisuals.width, sheet.width / sheet.height, 'cpu')
-  })
+  }, Math.random, () => cpuGuard.choose(clock.cpuSeconds, duel.state.hp.cpu / duel.state.maxHp,
+    Boolean(barriers.get('cpu', clock.seconds))))
   const particles = createParticles(scene)
   const art = createVisuals()
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const animations: Animation[] = []
   let frame = 0, previous = 0, activeShots = 0, activeSigils = 0
+  let removeLabWall: (() => void) | undefined
   let targetPulse = 0, targetColor = new T.Color('#fff1dd')
   let frameMs = 16.7
   let requestedRatio = 1, renderRatio = 1
@@ -280,6 +289,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       const damage = duel.hit(round, pendingHits, gameMs)
       pendingHits.length = 0
       if (damage.cpu > 0) {
+        cpuGuard.hit(clock.cpuSeconds)
         cpuReaction = 1
         showDamage(damage.cpu, now, cpuHits)
       }
@@ -332,6 +342,10 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       if (arena.dataset.cpuPhase !== view.phase) arena.dataset.cpuPhase = view.phase
       falling = wizard.update(cpuPoseTime, visualDt, reduced.matches ? cpuReaction * .4 : cpuReaction, duel.state.hp.cpu === 0, reduced.matches, stride, gait, motionFor.cpu.view(clock.cpuSeconds).tilt)
     } else targetView.react(reduced.matches ? targetPulse * 0.45 : targetPulse, targetColor)
+    if (fighting && duel.active(round)) {
+      const pose = positions.pose
+      for (const id of ['player', 'cpu'] as const) barrierVisuals.update(id, barriers.get(id, clock.seconds), pose, clock.seconds)
+    }
     renderer.render(scene, camera)
     frame = animations.length || particles.active || targetPulse || cpuReaction || falling ||
       playerDamageFor || !playerDamageLabel.hidden || (duelMode && duel.state.phase === 'fighting')
@@ -490,43 +504,86 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     effectsAt(spell, impactPoint, 'impact', growth)
   }
 
-  function wall(spell: BasicMagic, center: T.Vector3) {
+  function wall(spell: BasicMagic, center: T.Vector3, caster: Fighter) {
     const element = appearance(spell)
-    const color = art.looks[element].color
-    const geometry = new T.CircleGeometry(0.92, 6)
+    if (duelMode) {
+      barriers.deploy(caster, spell, clock.seconds)
+      const barrier = barriers.get(caster, clock.seconds)
+      if (!barrier) return
+      const point = new T.Vector3().copy(barrierPose(barrier, positions.pose))
+      effectsAt(spell, point, 'deployment', .5)
+      emit(point, element, 12, 1.5, .35, 0, .32)
+      return
+    }
+
+    removeLabWall?.()
+    const { width, height } = barrierDimensions(spell.barrierShape)
+    const geometry = new T.PlaneGeometry(width, height)
     const material = art.looks[element].shell.clone()
     material.side = T.DoubleSide
     const shield = new T.Mesh(geometry, material)
-    shield.position.copy(center).addScaledVector(forward, 0.52)
+    shield.position.copy(center).addScaledVector(forward, .52)
     shield.quaternion.copy(camera.quaternion)
-    const edge = new T.Mesh(art.ring, art.looks[accent(spell)].core)
-    edge.scale.setScalar(0.96)
+    const outline = new T.EdgesGeometry(geometry)
+    const edge = new T.LineSegments(outline, art.looks[element].filaments)
     shield.add(edge)
     scene.add(shield)
-    effectsAt(spell, shield.position, 'deployment', 0.5)
+    effectsAt(spell, shield.position, 'deployment', .5)
     const duration = spell.combat.durationSeconds
-    const scale = Math.min(1.4, .62 + spell.combat.attackRange * .54)
-    emit(shield.position, element, 16, 2.1, 0.35, 0, 0.32)
-    animate(duration, age => {
-      const enter = Math.min(1, age / 0.14)
-      const fade = Math.min(1, (duration - age) / 0.28)
-      shield.scale.setScalar(scale * (0.08 + 0.92 * (1 - (1 - enter) ** 2)))
-      material.opacity = 0.23 * fade
-      edge.scale.setScalar(0.96 * (0.72 + 0.28 * fade))
-      edge.rotation.z = age * 1.8
-    }, () => {
+    let active = true
+    const cleanup = () => {
+      if (!active) return
+      active = false
+      if (removeLabWall === cleanup) removeLabWall = undefined
       shield.removeFromParent()
       material.dispose()
+      outline.dispose()
       geometry.dispose()
-    })
-    targetColor = color
+    }
+    removeLabWall = cleanup
+    animate(duration, age => {
+      if (!active) return true
+      const fade = Math.min(1, (duration - age) / combatSettings.barrier.fadeSeconds)
+      shield.scale.setScalar(.08 + .92 * Math.min(1, age / .14) ** .7 * fade)
+      material.opacity = .23 * fade
+    }, cleanup)
+    targetColor = art.looks[element].color
+  }
+
+  function showGuard(result: GuardResult) {
+    barrierVisuals.guard(result, clock.seconds)
+    const point = new T.Vector3().copy(result.point)
+    const element = appearance(result.barrier.spell)
+    const broken = result.barrier.durability === 0
+    pulse(point, element, broken ? .78 : .47, .34)
+    emit(point, element, broken ? 21 : 10, 1.9, .8, -2.2, .42)
+    if (!broken || reduced.matches) return
+    const fragments = new T.Group()
+    for (let i = 0; i < 9; i++) {
+      const fragment = new T.Mesh(art.gem, art.looks[element].shell)
+      fragment.scale.set(.08, .16, .035)
+      fragments.add(fragment)
+    }
+    fragments.position.copy(point)
+    scene.add(fragments)
+    animate(.44, age => {
+      fragments.children.forEach((fragment, i) => {
+        const angle = i * 2.39996
+        fragment.position.set(Math.cos(angle) * age * 2.3, (i % 3) * age - age * age * 5, Math.sin(angle) * age * 1.9)
+        fragment.rotation.set(age * 9, age * 5 + i, age * 7)
+        fragment.scale.setScalar(.11 * (1 - age / .44))
+      })
+    }, () => fragments.removeFromParent())
   }
 
   function fireShot(spell: BasicMagic, start: T.Vector3, radius: number, laser: boolean, caster: Fighter) {
     if (activeShots >= s.concurrentShots || animations.length >= s.effectLimit) return
     const round = duel.state.round
     if (duelMode && !duel.active(round)) return
-    if (duelMode && caster === 'player') cpuMovement.observe(clock.cpuSeconds)
+    if (duelMode && caster === 'player') {
+      cpuMovement.observe(clock.cpuSeconds)
+      cpuGuard.observe(clock.cpuSeconds, spellAffinity(spell))
+    }
     const element = appearance(spell)
     const behavior = spell.behavior
     const visualRadius = Math.min(.29, radius * (.76 + spell.combat.attackRange * .55))
@@ -550,14 +607,19 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const outbound = destination.clone().sub(curve.getPoint(0.94)).normalize().multiplyScalar(s.penetrationDistance)
     const blast = spell.form === 'burst' || behavior?.effects.some(effect => effect.kind === 'blast' && effect.trigger === 'impact')
     const blastRadius = blast ? spell.combat.attackRange : 0
-    const contact = createContact(Boolean(penetration), blastRadius)
+    const contact = createGuardedContact(barriers, caster, spell, Boolean(penetration), blastRadius, guard => {
+      if (guard.damage === 0) candidate = undefined
+      showGuard(guard)
+    })
     const inRound = () => duelMode && duel.active(round)
 
     let candidate: { roll: number; reason: string; origin: Point3 } | undefined
     let damaged = false
     function register(point: Point3, targets: Fighter[]) {
-      damaged ||= targets.includes('player')
-      for (const target of targets) pendingHits.push({ target, damage: spell.combat.perShotPower })
+      if (contact.damage > 0) {
+        damaged ||= targets.includes('player')
+        for (const target of targets) pendingHits.push({ target, damage: contact.damage })
+      }
       impact(spell, visualRadius, new T.Vector3(point.x, point.y, point.z))
     }
 
@@ -566,8 +628,18 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       candidate = undefined
     }
 
-    function finish(point: Point3, targets: HitTarget[], immune: boolean) {
-      const burst = contact.finish(point, targets, immune)
+    function sweep(a: Point3, b: Point3, radius: number, targets: HitTarget[], frame: ContactFrame,
+      from: number, to: number, instant = false) {
+      const fraction = (t: number) => T.MathUtils.lerp(from, to, t)
+      return contact.sweep(a, b, radius, targets, frame, {
+        pose: t => instant ? positions.pose : samplePose(fraction(t)),
+        time: t => instant ? clock.seconds : T.MathUtils.lerp(combatFrom, combatTo, fraction(t)),
+      })
+    }
+
+    function finish(point: Point3, targets: HitTarget[], immune: boolean, fraction = 1, instant = false) {
+      const burst = contact.finish(point, targets, immune, instant ? positions.pose : samplePose(fraction),
+        instant ? clock.seconds : T.MathUtils.lerp(combatFrom, combatTo, fraction))
       if (burst?.avoided) avoided()
       else if (burst) register(burst.point, burst.targets)
     }
@@ -583,16 +655,16 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       let beamImpact: Point3 | undefined
       if (inRound()) {
         for (let i = 1; i < points.length; i++) {
-          const results = contact.sweep(points[i - 1], points[i], beamRadius, hitTargets[targetId],
-            { immune: () => motionFor[targetId].invulnerable(targetId === 'player' ? clock.seconds : clock.cpuSeconds) })
+          const results = sweep(points[i - 1], points[i], beamRadius, hitTargets[targetId],
+            { immune: () => motionFor[targetId].invulnerable(targetId === 'player' ? clock.seconds : clock.cpuSeconds) }, 1, 1, true)
           for (const result of results) {
-            if (result.avoided) continue
+            if ('avoided' in result && result.avoided) continue
             beamImpact ??= result.point
-            register(result.point, result.targets)
+            if (!('shielded' in result)) register(result.point, result.targets)
             if (result.stop) points.splice(i, points.length - i, new T.Vector3(result.point.x, result.point.y, result.point.z))
           }
         }
-        finish(points.at(-1)!, hitTargets[targetId], motionFor[targetId].invulnerable(targetId === 'player' ? clock.seconds : clock.cpuSeconds))
+        finish(points.at(-1)!, hitTargets[targetId], motionFor[targetId].invulnerable(targetId === 'player' ? clock.seconds : clock.cpuSeconds), 1, true)
       }
       const duration = spell.combat.durationSeconds
       const geometry = new T.TubeGeometry(new T.CatmullRomCurve3(points), 24, beamRadius, 6, false)
@@ -680,11 +752,12 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
           const pose = homing ? samplePose(fraction) : null
           const aimAt = pose && targetId === 'cpu' ? { ...pose.cpu, y: pose.cpu.y + 1.18 } : pose?.player ?? liveAim
           positionAt(seconds, sample, aimAt)
-          for (const result of contact.sweep(lastPoint, sample, radius, targets, {
+          for (const result of sweep(lastPoint, sample, radius, targets, {
             previous: from[0].spheres,
             immune: t => immune(T.MathUtils.lerp(previousFraction, fraction, t)),
             at: t => targetsAt(targetId, T.MathUtils.lerp(previousFraction, fraction, t)),
-          })) {
+          }, previousFraction, fraction)) {
+            if ('shielded' in result) return true
             if (result.avoided) avoided()
             else register(result.point, result.targets)
             if (result.stop) return true
@@ -694,7 +767,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
           previousFraction = fraction
         }
         if (age >= lifetime) {
-          finish(lastPoint, from, immune(previousFraction))
+          finish(lastPoint, from, immune(previousFraction), previousFraction)
           const end = from[0].spheres[0]
           if (candidate && !damaged && Math.hypot(end.x - candidate.origin.x, end.z - candidate.origin.z) > .02) {
             awardDodge(candidate.roll, candidate.reason + '・軌道から離脱')
@@ -762,7 +835,10 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     sigil.position.copy(anchor())
     sigil.quaternion.copy(camera.quaternion)
     scene.add(sigil)
-    if (duelMode) cpuMovement.observe(clock.cpuSeconds)
+    if (duelMode) {
+      cpuMovement.observe(clock.cpuSeconds)
+      cpuGuard.observe(clock.cpuSeconds)
+    }
     activeSigils++
     animate(s.sigilSeconds, age => {
       sigil.position.copy(anchor())
@@ -817,7 +893,7 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       const behavior = spell.behavior
       const origin = spell.launch ? spellOrigin(center, spell.launch.position, width, aspect, yaw) : center
       if (spell.combat.delivery === 'barrier') {
-        wall(spell, origin)
+        wall(spell, origin, caster)
         return []
       }
       return [{
@@ -872,6 +948,9 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   function clearEffects() {
     for (const effect of animations.splice(0)) effect.cleanup()
     pendingHits.length = 0
+    barriers.clear()
+    barrierVisuals.clear()
+    cpuGuard.reset()
     waitingCasts.length = waitingLaunches.length = 0
     forecasts.clear()
     hitTargets.cpu = hitTargets.player = []

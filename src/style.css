@@ -443,3 +443,35 @@ canvas {
     repeating-conic-gradient(from 32deg at 50% 54%, transparent 0deg 15deg, #b8e8fe40 16deg 16.5deg, transparent 17deg 20deg),
     radial-gradient(ellipse at center, transparent 37%, #86b9ec50 90%, #deefffaa);
 }
+
+.barrier-status:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  margin-top: .18rem;
+  color: #cce7ff;
+  font: .72rem/1.1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.barrier-status meter { flex: 1; height: .45rem; }
+.barrier-status meter::-webkit-meter-optimum-value { background: #91c8ff; }
+.barrier-status meter::-moz-meter-bar { background: #91c8ff; }
+
+.guard-notice {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #d8edff;
+  padding: .18rem .45rem;
+  border-radius: .25rem;
+  background: #202345de;
+  font: bold .78rem/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+#cpu-guard { top: 43%; }
+#player-guard { bottom: 5.2rem; }
+.guard-notice[data-kind="break"] { color: #ffdbb5; }

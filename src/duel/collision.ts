@@ -28,7 +28,7 @@ export function movingIntersection(a: Point3, b: Point3, sphere: HitSphere, radi
   }, b, sphere, radius)
 }
 
-interface ContactFrame {
+export interface ContactFrame {
   previous?: readonly HitSphere[]
   immune?: (fraction: number) => boolean
   at?: (fraction: number) => readonly HitTarget[]
@@ -38,6 +38,12 @@ export function createContact(penetrating: boolean, blastRadius: number) {
   const hit = new Set<Fighter>()
   let stopped = false
   let lastImpact = false
+
+  function firstContact(a: Point3, b: Point3, radius: number, target: HitTarget, previous?: readonly HitSphere[]) {
+    if (stopped || hit.has(target.id)) return Infinity
+    return target.spheres.reduce((nearest, sphere, index) =>
+      Math.min(nearest, movingIntersection(a, b, sphere, radius, previous?.[index])), Infinity)
+  }
 
   function splash(point: Point3, targets: readonly HitTarget[]) {
     if (blastRadius <= 0) return []
@@ -53,13 +59,12 @@ export function createContact(penetrating: boolean, blastRadius: number) {
   }
 
   return {
+    firstContact,
     canHit(id: Fighter) { return !stopped && !hit.has(id) },
     sweep(a: Point3, b: Point3, radius: number, targets: readonly HitTarget[], frame?: ContactFrame) {
       if (stopped) return []
       const contacts = targets.flatMap(target => {
-        if (hit.has(target.id)) return []
-        const t = target.spheres.reduce((nearest, sphere, index) =>
-          Math.min(nearest, movingIntersection(a, b, sphere, radius, frame?.previous?.[index])), Infinity)
+        const t = firstContact(a, b, radius, target, frame?.previous)
         return Number.isFinite(t) ? [{ id: target.id, t }] : []
       }).sort((a, b) => a.t - b.t)
       const impacts: { point: Point3; targets: Fighter[]; stop: boolean; avoided?: true }[] = []
