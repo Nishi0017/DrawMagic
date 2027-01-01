@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { flightPose, flightTiming, liftSettings, peelPose, projectRow } from '../src/parchment/lift.ts'
+import { flightPose, liftSettings, peelPose, projectRow } from '../src/parchment/lift.ts'
 
 test('peeling shrinks gradually and keeps rows in reading order', () => {
   const height = 380
@@ -21,7 +21,7 @@ test('flight continues from the peel pose and reaches the reference scales', () 
   const initial = peelPose(140, 380)
   const boundary = -240
   const target = -400
-  const poseAt = (ms: number) => flightPose(initial, boundary, target, 415, ms, false)
+  const poseAt = (ms: number) => flightPose(initial, boundary, target, ms, false)
   assert.deepEqual(poseAt(0), initial)
   let low = 0
   let high: number = liftSettings.travelMs
@@ -35,17 +35,16 @@ test('flight continues from the peel pose and reaches the reference scales', () 
   assert.equal(arrived.y, target)
   assert.equal(arrived.scale, 0.35)
   assert.equal(arrived.bend, 0)
-  assert.ok(Math.abs(arrived.tilt) < 0.000001)
 })
 
-test('the ink brightens during the hold and the sheet fades after it', () => {
+test('travel keeps an asymmetric drawing facing forward with reduced motion either way', () => {
+  const initial = peelPose(140, 380)
   for (const reduced of [false, true]) {
-    const { travel, hold, fade } = flightTiming(reduced)
-    const initial = peelPose(0, 380)
-    const poseAt = (ms: number) => flightPose(initial, -240, -400, 415, ms, reduced)
-    assert.equal(poseAt(travel + hold).opacity, 1)
-    assert.ok(poseAt(travel + hold).glow > 0)
-    assert.equal(poseAt(travel + hold + fade / 2).opacity, 0.5)
-    assert.equal(poseAt(travel + hold + fade).opacity, 0)
+    for (let ms = 0; ms <= liftSettings.travelMs; ms += 10) {
+      const pose = flightPose(initial, -240, -400, ms, reduced)
+      assert.equal(pose.x, 0)
+      assert.ok(projectRow(.8, pose.bend) > projectRow(.2, pose.bend))
+      assert.ok(pose.scale > 0 && pose.bend < .20)
+    }
   }
 })

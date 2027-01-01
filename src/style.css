@@ -205,13 +205,8 @@ canvas {
   height: 100%;
 }
 
-.paper-flight {
-  filter: drop-shadow(0 6px 6px #28112277) drop-shadow(0 0 10px var(--flight-light, transparent));
-}
-
-
-.paper-flight.is-failed {
-  filter: grayscale(1) brightness(.64) drop-shadow(0 6px 6px #18162277);
+.paper-flight:not([data-cast-phase="travel"]) {
+  filter: none;
 }
 
 #target-damage {

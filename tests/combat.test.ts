@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { synchronizeCasts, type PaperArrival } from '../src/casting/sync.ts'
+import { synchronizeCasts } from '../src/casting/sync.ts'
 import { evaluateMagicCircle } from '../src/evaluation/evaluate.ts'
 import { createAnalysisQueue } from '../src/magic/analysis-queue.ts'
 import { accuracyMultiplier, calculateCombat, hitStun } from '../src/magic/combat.ts'
@@ -164,21 +164,20 @@ test('normalizes size at different resolutions and makes a small spell faster an
 
 test('finalizes failure and a subsequent successful cast independently', async () => {
   const pending: AnalysisRequest[] = []
-  const results: [number, string | undefined][] = []
-  const sync = synchronizeCasts((cast, arrival) => results.push([cast.id, arrival.activation?.result]))
+  const sync = synchronizeCasts()
   const queue = createAnalysisQueue(request => pending.push(request), () => {}, (cast, sheet) => sync.accept(sheet, cast))
-  const failed: PaperArrival = { sheet: examples.scribble, x: .5, y: .5, width: .3, aspect: 1, waiting: false }
-  const successful = { ...failed, sheet: makeSheet(triangle) }
-  sync.arrive(failed)
-  queue.release(failed.sheet)
-  queue.release(successful.sheet)
+  const failed = examples.scribble
+  const successful = makeSheet(triangle)
+  sync.send(failed)
+  sync.send(successful)
+  queue.release(failed)
+  queue.release(successful)
   for (let i = 0; i < 2; i++) {
     await new Promise(resolve => setTimeout(resolve, 5))
     const request = pending.shift()
     assert.ok(request)
     queue.receive(analyze(request))
   }
-  assert.equal(failed.waiting, false)
-  sync.arrive(successful)
-  assert.deepEqual(results, [[1, 'failed'], [2, 'success']])
+  assert.equal(sync.read(failed)?.analysis?.magic.activation.result, 'failed')
+  assert.equal(sync.read(successful)?.analysis?.magic.activation.result, 'success')
 })

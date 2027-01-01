@@ -6,14 +6,11 @@ export const rangeSettings = {
   sideLimit: 3.1,
   damageMergeMs: 180,
   damageVisibleMs: 720,
-  sigilWindup: 0.16,
-  sigilSeconds: 0.66,
   penetrationDistance: 3.2,
   shotLimit: 12,
   concurrentShots: 48,
   effectLimit: 96,
   particleLimit: 360,
-  sigilLimit: 5,
 } as const
 
 export const palette = {
