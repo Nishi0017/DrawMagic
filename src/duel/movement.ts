@@ -164,6 +164,14 @@ export function createDuelPositions(initialPlayer: Point3, initialCpu: Point3, l
     distance,
     get pose() { return pose(center) },
     reset() { center = initial },
+    predict(playerSpeed: number, cpuSpeed: number, seconds: number, pinned: boolean) {
+      const count = Math.max(1, Math.ceil(seconds * 60))
+      let next = center
+      for (let i = 0; i < count; i++) {
+        next = bounded(next, playerSpeed * seconds / count, cpuSpeed * seconds / count, pinned)
+      }
+      return pose(next)
+    },
     step(player: Travel, cpu: Travel, pinned = false) {
       const count = Math.max(1, Math.ceil((Math.abs(player(1)) + Math.abs(cpu(1))) / .05))
       const centers = [center]
