@@ -43,19 +43,19 @@ export function createParticles(scene: T.Scene) {
       geometry.setDrawRange(0, 0)
     },
     burst(origin: T.Vector3, color: T.Color, count: number, spread: number, lift: number,
-      gravity: number, life: number, inward = false) {
+      gravity: number, life: number, inward = false, random = Math.random) {
       for (let i = 0; i < count && live.length < s.particleLimit; i++) {
         const particle = pool.pop() ?? {
           point: new T.Vector3(), motion: new T.Vector3(), color: new T.Color(),
           age: 0, life: 0, gravity: 0,
         }
-        const angle = Math.random() * Math.PI * 2
-        const radial = spread * (0.38 + Math.random() * 0.62)
+        const angle = random() * Math.PI * 2
+        const radial = spread * (0.38 + random() * 0.62)
         particle.point.copy(origin)
-        particle.motion.set(Math.cos(angle) * radial, (Math.random() - 0.35) * radial + lift, Math.sin(angle) * radial)
-        particle.color.copy(color).multiplyScalar(0.65 + Math.random() * 0.5)
+        particle.motion.set(Math.cos(angle) * radial, (random() - 0.35) * radial + lift, Math.sin(angle) * radial)
+        particle.color.copy(color).multiplyScalar(0.65 + random() * 0.5)
         particle.age = 0
-        particle.life = life * (0.72 + Math.random() * 0.34)
+        particle.life = life * (0.72 + random() * 0.34)
         particle.gravity = gravity
         if (inward) {
           particle.point.addScaledVector(particle.motion, particle.life)

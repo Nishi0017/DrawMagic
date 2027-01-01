@@ -474,4 +474,16 @@ canvas {
 
 #cpu-guard { top: 43%; }
 #player-guard { bottom: 5.2rem; }
-.guard-notice[data-kind="break"] { color: #ffdbb5; }
+.guard-notice[data-kind="resist"] { color: #b3ffeb; border-color: #55c9b890; }
+.guard-notice[data-kind="weak"] { color: #ffe2a6; border-color: #d9a55b9f; }
+.guard-notice[data-kind="break"] {
+  color: #ffdbb5;
+  border-color: #efaa786c;
+  background: #372040f3;
+  font-size: .86rem;
+  letter-spacing: .035em;
+}
+.guard-notice { border: 1px solid #84bfea48; }
+.barrier-status[data-low] { color: #ffdaad; }
+.barrier-status[data-low] meter::-webkit-meter-optimum-value { background: #f1b980; }
+.barrier-status[data-low] meter::-moz-meter-bar { background: #f1b980; }
