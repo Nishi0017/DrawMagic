@@ -15,10 +15,12 @@ export function shotOrigin(center: Vector3, position: { x: number; y: number }, 
   return origin
 }
 
-export function makeFlight(start: Vector3, target: Vector3, path: Trajectory | null, homing: Trajectory | null, radius: number, yaw = 0): CatmullRomCurve3 {
-  if (yaw) {
-    const local = makeFlight(start.clone().applyAxisAngle(up, -yaw), target.clone().applyAxisAngle(up, -yaw), path, homing, radius)
-    for (const p of local.points) p.applyAxisAngle(up, yaw)
+export function makeFlight(start: Vector3, target: Vector3, path: Trajectory | null, homing: Trajectory | null, radius: number, yaw?: number): CatmullRomCurve3 {
+  if (yaw !== undefined) {
+    const anchor = new Vector3(target.x, 0, target.z)
+    const local = makeFlight(start.clone().sub(anchor).applyAxisAngle(up, -yaw),
+      target.clone().sub(anchor).applyAxisAngle(up, -yaw), path, homing, radius)
+    for (const p of local.points) p.applyAxisAngle(up, yaw).add(anchor)
     return local
   }
   const strength = path ? MathUtils.clamp(path.normalizedLength, 0.2, 2.6) / 2.6 : 0

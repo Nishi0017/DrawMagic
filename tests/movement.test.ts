@@ -5,60 +5,49 @@ import { flightPoint, makeFlight } from '../src/casting/trajectory.ts'
 import { createDuelClock } from '../src/duel/clock.ts'
 import { createAim, createContact, forecastImpact, movingIntersection, type HitTarget } from '../src/duel/collision.ts'
 import { createCpu } from '../src/duel/cpu.ts'
-import { createMovementKeys, createOrbit, createStagger, flickDirection, orbitPoint, stickAxis } from '../src/duel/movement.ts'
+import { createMovementKeys, createMotion, createStagger, flickDirection, stickAxis } from '../src/duel/movement.ts'
 
 function near(actual: number, target: number, epsilon = 1e-8) {
   assert.ok(Math.abs(actual - target) < epsilon, `expected ${target}, received ${actual}`)
 }
 
-test('both directions make continuous full orbits at 30, 60 and 120 fps and retain radius and facing', t => {
-  const center = new Vector3(0, 0, -5)
+test('walking travel remains proportional to game time at 30, 60 and 120 fps', () => {
   for (const fps of [30, 60, 120]) {
     for (const direction of [-1, 1]) {
-      const radius = 10.34
-      const orbit = createOrbit(radius, 0)
+      const motion = createMotion()
       let distance = 0
       for (let i = 1; i <= fps * 20; i++) {
-        const sampler = orbit.step((i - 1) / fps, i / fps, 1 / fps, direction, false, 0)
-        const p = orbitPoint(center, radius, sampler(1), 0)
-        near(center.distanceTo(new Vector3(p.x, p.y, p.z)), radius)
-        const inward = new Vector3(-Math.sin(orbit.angle), 0, -Math.cos(orbit.angle))
-        near(inward.dot(center.clone().sub(new Vector3(p.x, p.y, p.z)).normalize()), 1)
-        distance += (sampler(1) - sampler(0)) * radius
+        distance += motion.travel((i - 1) / fps, i / fps, direction, false, 0)(1)
       }
       near(distance, direction * 80)
-      t.diagnostic(`${fps} fps, direction ${direction}: ${distance.toFixed(3)} units in 20 s`)
     }
   }
 })
 
-test('drawing uses half-speed in real time without applying the global slow rate twice', () => {
-  const orbit = createOrbit(10, 0)
-  orbit.step(0, .125, 1, 1, true, 0)
-  near(orbit.angle, .2)
-  near(orbit.speed, 2)
-  orbit.step(.125, .25, 1, 1, false, 0)
-  near(orbit.angle, .25)
+test('drawing applies half speed to the game delta once', () => {
+  const motion = createMotion()
+  near(motion.travel(0, .1, 1, true, 0)(1), .2)
+  near(motion.travel(0, 1, 1, true, 0)(1), 2)
 })
 
 test('roll phases have exact immunity and recovery, cover 3.5 units at each frame rate, and block repeats', () => {
   for (const fps of [30, 60, 120]) {
-    const orbit = createOrbit(10, 0)
-    assert.ok(orbit.start(0, 1))
-    assert.equal(orbit.view(0).phase, 'startup')
-    assert.equal(orbit.invulnerable(.0499), false)
-    assert.equal(orbit.invulnerable(.05), true)
-    assert.equal(orbit.invulnerable(.2999), true)
-    assert.equal(orbit.invulnerable(.3), false)
-    assert.equal(orbit.view(.37).phase, 'finish')
-    assert.equal(orbit.view(.40).phase, 'recovery')
-    assert.equal(orbit.start(.6999, -1), false)
-    for (let i = 1; i <= fps; i++) orbit.step((i - 1) / fps, i / fps, 1 / fps, 0, false, 0)
-    near(orbit.angle * 10, 3.5)
-    assert.equal(orbit.view(.70).blocked, false)
-    assert.ok(orbit.start(.70, -1))
-    orbit.step(.7, 1.4, .7, 0, false, 0)
-    near(orbit.angle, 0)
+    const motion = createMotion()
+    assert.ok(motion.start(0, 1))
+    assert.equal(motion.view(0).phase, 'startup')
+    assert.equal(motion.invulnerable(.0499), false)
+    assert.equal(motion.invulnerable(.05), true)
+    assert.equal(motion.invulnerable(.2999), true)
+    assert.equal(motion.invulnerable(.3), false)
+    assert.equal(motion.view(.37).phase, 'finish')
+    assert.equal(motion.view(.40).phase, 'recovery')
+    assert.equal(motion.start(.6999, -1), false)
+    let distance = 0
+    for (let i = 1; i <= fps; i++) distance += motion.travel((i - 1) / fps, i / fps, 0, false, 0)(1)
+    near(distance, 3.5)
+    assert.equal(motion.view(.70).blocked, false)
+    assert.ok(motion.start(.70, -1))
+    near(motion.travel(.7, 1.4, 0, false, 0)(1), -3.5)
   }
 })
 
@@ -195,16 +184,13 @@ test('just dodge caps only CPU time, takes the slower rate where drawing overlap
 })
 
 test('an interrupted roll stops traveling, stagger recovery does not retroactively move the player', () => {
-  const orbit = createOrbit(10, 0)
-  orbit.start(0, 1)
-  orbit.step(0, .03, .03, 0, false, 0)
-  const angle = orbit.angle
-  orbit.interrupt(.03)
-  assert.equal(orbit.invulnerable(.1), false)
-  orbit.step(.03, .24, .21, -1, false, .23)
-  near(orbit.angle, angle)
-  orbit.step(.24, .80, .56, 1, false, 0)
-  near(orbit.angle, angle + .04)
+  const motion = createMotion()
+  motion.start(0, 1)
+  assert.ok(motion.travel(0, .03, 0, false, 0)(1) > 0)
+  motion.interrupt(.03)
+  assert.equal(motion.invulnerable(.1), false)
+  near(motion.travel(.03, .24, -1, false, .23)(1), 0)
+  near(motion.travel(.24, .80, 1, false, 0)(1), .4)
 })
 
 test('the drawing curve can cross the CPU cap within a single integration segment', () => {

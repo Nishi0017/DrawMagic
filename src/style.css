@@ -64,6 +64,8 @@ h1 {
 }
 
 .paper-toolbar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -105,6 +107,8 @@ h1 {
   min-height: 0;
   background: radial-gradient(ellipse at center, #f5dfb5, #c99b6d);
 }
+
+.paper-surface { position: absolute; inset: 0; }
 
 #paper {
   cursor: crosshair;
@@ -152,6 +156,8 @@ h1 {
 }
 
 #peel {
+  position: relative;
+  z-index: 1;
   box-sizing: border-box;
   min-height: 2.75rem;
   padding: 0.35rem 0.5rem max(0.35rem, env(safe-area-inset-bottom));

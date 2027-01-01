@@ -126,7 +126,7 @@ export function buildField(scene: T.Scene) {
   court.add(courtTiles)
   for (let z = 0; z < 24; z++) for (let x = 0; x < 24; x++) {
     const index = z * 24 + x
-    transform.position.set((x - 11.5) * 1.25, -.065, -5 + (z - 11.5) * 1.25)
+    transform.position.set((x - 11.5) * 1.25, -.065, (z - 11.5) * 1.25)
     transform.scale.set(1.23, .13, 1.23)
     transform.updateMatrix()
     courtTiles.setMatrixAt(index, transform.matrix)
@@ -136,7 +136,7 @@ export function buildField(scene: T.Scene) {
   const crowns = new T.InstancedMesh(crystal, inlay, 16)
   court.add(perimeter, crowns)
   for (let i = 0; i < 16; i++) {
-    const angle = i * Math.PI / 8, x = Math.sin(angle) * 16, z = -5 + Math.cos(angle) * 16
+    const angle = i * Math.PI / 8, x = Math.sin(angle) * 16, z = Math.cos(angle) * 16
     transform.position.set(x, 1.3, z)
     transform.scale.set(.36, 2.6, .36)
     transform.updateMatrix()

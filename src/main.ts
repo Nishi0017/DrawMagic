@@ -29,7 +29,7 @@ try {
   range = createArena(arena, document.querySelector<HTMLOutputElement>('#target-damage')!, duel, locked => {
     combatLocked = locked
     parchment.setEnabled(!inDuel || duel.state.phase === 'fighting' && !locked)
-  })
+  }, (speed, dt) => parchment.updateSway(speed, dt))
 } catch {
   arenaStatus.hidden = false
   modeDuel.disabled = true

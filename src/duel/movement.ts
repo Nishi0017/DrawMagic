@@ -4,7 +4,7 @@ export type Direction = -1 | 1
 export const movementSettings = {
   speed: 4,
   drawingSpeedFactor: .5,
-  drawingUsesRealTime: true,
+  midpointLimit: 2.75,
   keyTapMs: 250,
   stickDeadZone: 10,
   stickFull: 62,
@@ -71,19 +71,16 @@ export function createStagger(damageThreshold: number, seconds: number) {
   }
 }
 
-export function createOrbit(radius: number, initialAngle: number) {
-  let angle = initialAngle
+export function createMotion(speed: number = s.speed) {
   let roll: { since: number; direction: Direction; interrupted: number } | undefined
-  let speed = 0
   const rollProgress = (age: number) => ease(clamp((age - s.roll.startup / 2) / (actionEnd - s.roll.startup / 2), 0, 1))
   function invulnerable(now: number) {
     return Boolean(roll && now >= roll.since + s.roll.startup && now < roll.since + immunityEnd && now < roll.interrupted)
   }
 
   return {
-    get angle() { return angle },
-    get speed() { return speed },
     invulnerable,
+    get lockedUntil() { return roll ? roll.since + rollEnd : 0 },
     view(now: number) {
       const age = roll ? now - roll.since : Infinity
       const phase = age < s.roll.startup ? 'startup' : age < immunityEnd ? 'dodge'
@@ -101,25 +98,90 @@ export function createOrbit(radius: number, initialAngle: number) {
       return true
     },
     interrupt(now: number) { if (roll) roll.interrupted = now },
-    step(from: number, to: number, real: number, axis: number, drawing: boolean, staggerUntil: number) {
-      const start = angle, activeRoll = roll
+    travel(from: number, to: number, axis: number, drawing: boolean, staggerUntil: number) {
+      const activeRoll = roll
       const span = to - from
       const moveFrom = Math.max(from, staggerUntil, activeRoll ? activeRoll.since + rollEnd : 0)
-      const base = s.speed * (drawing ? s.drawingSpeedFactor : 1) * axis
-      const ratio = drawing && s.drawingUsesRealTime && span > 0 ? real / span : 1
-      function sample(fraction: number) {
+      const base = speed * (drawing ? s.drawingSpeedFactor : 1) * axis
+      return (fraction: number) => {
         const time = from + span * fraction
         const rolled = activeRoll ? activeRoll.direction * s.roll.distance *
           (rollProgress(Math.min(time, activeRoll.interrupted) - activeRoll.since) -
            rollProgress(Math.min(from, activeRoll.interrupted) - activeRoll.since)) : 0
-        return start + (rolled + base * ratio * Math.max(0, time - moveFrom)) / radius
+        return rolled + base * Math.max(0, time - moveFrom)
       }
-      const end = sample(1)
-      angle = (end % TAU + TAU) % TAU
-      speed = real > 0 ? (end - start) * radius / real : 0
-      return sample
     },
-    reset() { angle = initialAngle; roll = undefined; speed = 0 },
-    stop() { roll = undefined; speed = 0 },
+    reset() { roll = undefined },
   }
+}
+
+type Travel = (fraction: number) => number
+export interface DuelPose { angle: number; player: Point3; cpu: Point3 }
+
+export function createDuelPositions(initialPlayer: Point3, initialCpu: Point3, limit: number = s.midpointLimit) {
+  const distance = Math.hypot(initialPlayer.x - initialCpu.x, initialPlayer.z - initialCpu.z)
+  const origin = { x: (initialPlayer.x + initialCpu.x) / 2, z: (initialPlayer.z + initialCpu.z) / 2 }
+  const initial = { ...origin, angle: Math.atan2(initialPlayer.x - initialCpu.x, initialPlayer.z - initialCpu.z) }
+  let center = initial
+
+  function pose({ x, z, angle }: typeof center): DuelPose {
+    const midpoint = { x, y: 0, z }
+    return { angle, player: orbitPoint(midpoint, distance / 2, angle, initialPlayer.y),
+      cpu: orbitPoint(midpoint, -distance / 2, angle, initialCpu.y) }
+  }
+
+  function integrate(from: typeof center, player: number, cpu: number) {
+    // Local right is opposite for the two facing fighters. Integrate the moving tangent
+    // over the angle change, so a stationary opponent stays fixed in the open court.
+    const turn = (player + cpu) / distance
+    const half = turn / 2
+    const shift = (player - cpu) / 2 * (half === 0 ? 1 : Math.sin(half) / half)
+    return { angle: from.angle + turn,
+      x: from.x + Math.cos(from.angle + half) * shift,
+      z: from.z - Math.sin(from.angle + half) * shift }
+  }
+
+  function bounded(from: typeof center, player: number, cpu: number, pinned: boolean) {
+    const next = integrate(from, player, cpu)
+    const dx = next.x - origin.x, dz = next.z - origin.z
+    const length = Math.hypot(dx, dz)
+    if (length <= limit) return next
+    if (pinned) {
+      // A staggered fighter must not be dragged by the boundary correction.
+      let low = 0, high = 1
+      for (let i = 0; i < 12; i++) {
+        const f = (low + high) / 2
+        const trial = integrate(from, player * f, cpu * f)
+        if (Math.hypot(trial.x - origin.x, trial.z - origin.z) <= limit) low = f
+        else high = f
+      }
+      return integrate(from, player * low, cpu * low)
+    }
+    return { angle: next.angle, x: origin.x + dx * limit / length, z: origin.z + dz * limit / length }
+  }
+
+  return {
+    distance,
+    get pose() { return pose(center) },
+    reset() { center = initial },
+    step(player: Travel, cpu: Travel, pinned = false) {
+      const count = Math.max(1, Math.ceil((Math.abs(player(1)) + Math.abs(cpu(1))) / .05))
+      const centers = [center]
+      for (let i = 1; i <= count; i++) {
+        centers.push(bounded(centers[i - 1], player(i / count) - player((i - 1) / count),
+          cpu(i / count) - cpu((i - 1) / count), pinned))
+      }
+      center = centers[count]
+      center = { ...center, angle: (center.angle % TAU + TAU) % TAU }
+      return (fraction: number) => {
+        const i = Math.floor(fraction * count)
+        if (i >= count) return pose(centers[count])
+        return pose(bounded(centers[i], player(fraction) - player(i / count), cpu(fraction) - cpu(i / count), pinned))
+      }
+    },
+  }
+}
+
+export function tangentialDistance(before: Point3, after: Point3, angle: number) {
+  return (after.x - before.x) * Math.cos(angle) - (after.z - before.z) * Math.sin(angle)
 }

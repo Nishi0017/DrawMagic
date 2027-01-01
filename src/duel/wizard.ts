@@ -1,6 +1,6 @@
 import * as T from 'three'
 import type { CpuView } from './cpu.ts'
-import type { HitSphere } from './collision.ts'
+import type { HitSphere, Point3 } from './collision.ts'
 
 const body: HitSphere[] = [
   { x: 0, y: .43, z: 0, radius: .32 },
@@ -44,10 +44,14 @@ export function createWizard(scene: T.Scene, z = -5.0) {
     return item
   }
 
-  for (const x of [-.15, .15]) {
-    mesh(pivot, box, leather, x, .09, .09, .22, .18, .37)
-    mesh(pivot, taper, dark, x, .39, 0, .13, .56, .14)
-  }
+  const legs = [-.15, .15].map(x => {
+    const leg = new T.Group()
+    leg.position.set(x, .63, 0)
+    pivot.add(leg)
+    mesh(leg, box, leather, 0, -.54, .09, .22, .18, .37)
+    mesh(leg, taper, dark, 0, -.24, 0, .13, .56, .14)
+    return leg
+  })
   mesh(torso, taper, cloth, 0, -.39, 0, .39, .88, .28)
   mesh(torso, taper, cloth, 0, .23, 0, .33, .62, .27).rotation.z = Math.PI
   mesh(torso, rod, leather, 0, .015, 0, .295, .085, .205)
@@ -110,10 +114,10 @@ export function createWizard(scene: T.Scene, z = -5.0) {
   return {
     root,
     aim() { return aim.set(root.position.x, root.position.y + 1.18, root.position.z) },
-    hitSpheres(yaw = root.rotation.y) {
+    hitSpheres(yaw = root.rotation.y, at: Point3 = root.position) {
       const sin = Math.sin(yaw), cos = Math.cos(yaw)
-      return body.map(sphere => ({ x: root.position.x + sphere.x * cos + sphere.z * sin, y: root.position.y + sphere.y,
-        z: root.position.z - sphere.x * sin + sphere.z * cos, radius: sphere.radius }))
+      return body.map(sphere => ({ x: at.x + sphere.x * cos + sphere.z * sin, y: at.y + sphere.y,
+        z: at.z - sphere.x * sin + sphere.z * cos, radius: sphere.radius }))
     },
     reset() {
       fall = 0
@@ -121,10 +125,11 @@ export function createWizard(scene: T.Scene, z = -5.0) {
       pivot.position.set(0, 0, 0)
       torso.rotation.set(0, 0, 0)
       torso.position.y = 1
+      for (const leg of legs) leg.rotation.set(0, 0, 0)
       casting(undefined, false)
     },
     casting,
-    update(time: number, dt: number, hit: number, defeated: boolean, reduced: boolean) {
+    update(time: number, dt: number, hit: number, defeated: boolean, reduced: boolean, stride: number, gait: number, roll: number) {
       if (defeated) {
         fall = reduced ? 1 : Math.min(1, fall + dt / defeatSeconds)
         const ease = fall * fall * (3 - 2 * fall)
@@ -133,6 +138,11 @@ export function createWizard(scene: T.Scene, z = -5.0) {
       } else {
         torso.position.y = 1 + (reduced ? 0 : Math.sin(time * 2.3) * .018)
         torso.rotation.z = reduced ? 0 : Math.sin(time * 1.07) * .025
+        const step = reduced ? 0 : Math.sin(stride * 5.8) * gait
+        legs[0].rotation.z = step * .30
+        legs[1].rotation.z = -step * .30
+        pivot.position.y = reduced ? 0 : Math.abs(step) * .06 - Math.abs(roll) * .27
+        pivot.rotation.z = reduced ? 0 : step * .05 - roll * .55
         pivot.rotation.x = -hit * .16
         pivot.position.z = -hit * .11
       }
