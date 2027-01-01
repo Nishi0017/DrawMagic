@@ -6,7 +6,7 @@ import { paintInk } from './parchment/paint.ts'
 import { buildField } from './casting/field.ts'
 import { createParticles } from './casting/particles.ts'
 import { createVisuals } from './casting/visuals.ts'
-import { flightPoint, makeFlight, shotOrigin, spellOrigin } from './casting/trajectory.ts'
+import { flightPoint, shotOrigin, spellOrigin } from './casting/trajectory.ts'
 import { palette, rangeSettings as s } from './casting/settings.ts'
 import { createAim, createContact, forecastImpact, type HitSphere, type HitTarget, type Point3 } from './duel/collision.ts'
 import { opponentOf, type createDuel, type DuelHit, type Fighter } from './duel/state.ts'
@@ -15,6 +15,7 @@ import { createCpuVisuals } from './duel/cpu-visuals.ts'
 import { createDuelClock } from './duel/clock.ts'
 import { createDuelPositions, createMotion, createStagger, movementSettings as motion, tangentialDistance, type Direction } from './duel/movement.ts'
 import { createCpuMovement, isCpuChanting } from './duel/cpu-movement.ts'
+import { shotFlight } from './duel/predictive-aim.ts'
 import { setupMovementInput } from './duel/movement-input.ts'
 import { combatSettings } from './magic/combat-settings.ts'
 import type { InkActivity } from './parchment/input.ts'
@@ -65,6 +66,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
   const forecasts = new Set<(target: HitTarget, roll: number) => void>()
   let samplePose = (_fraction: number) => positions.pose
   let cpuFrom = 0, cpuTo = 0, cpuCastDt = 0
+  const observedSpeed = { player: 0, cpu: 0 }
+  let lastAim = ''
   let playerSpeed = 0, cpuSpeed = 0, stride = 0, gait = 0
   let combatFrom = 0, combatTo = 0, realAtFrame = 0, cpuAtFrame = 0, cpuPoseTime = 0
   let inkHeld = false, locked = false, rollNumber = 0, rewardedRoll = 0
@@ -183,7 +186,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const phases = { ready: '通常', startup: '開始', dodge: '無敵', finish: '終了動作', recovery: '後隙' }
     const just = clock.cpuSlowRemaining
     const detail = `${Math.abs(playerSpeed) > .01 ? '移動中' : '静止'} ${playerSpeed.toFixed(2)} u/s · 角度 ${(positions.pose.angle * 180 / Math.PI).toFixed(1)}° · CPU ${cpuSpeed.toFixed(2)} u/s・${phases[motionFor.cpu.view(clock.cpuSeconds).phase]} · 回避 ${phases[view.phase]} · 無敵 ${view.immunity.toFixed(2)}秒 · 後隙 ${view.recovery.toFixed(2)}秒 · ジャスト回避 ${justReason || '未成立'} ${just.toFixed(2)}秒 · 硬直／耐性（自分） ${stagger.player.remaining(gameSeconds).toFixed(2)}／${stagger.player.resistance(gameSeconds).toFixed(2)}秒 · （CPU）${stagger.cpu.remaining(clock.cpuSeconds).toFixed(2)}／${stagger.cpu.resistance(clock.cpuSeconds).toFixed(2)}秒 · 全体／CPU／自分 ${rate.toFixed(2)}／${clock.cpuRate.toFixed(2)}／${rate.toFixed(2)}倍`
-    if (movementDebug.value !== detail) movementDebug.value = detail
+    const diagnostics = lastAim ? `${detail} · ${lastAim}` : detail
+    if (movementDebug.value !== diagnostics) movementDebug.value = diagnostics
   }
 
   function tick(now: number) {
@@ -216,6 +220,16 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
       const playerTravel = motionFor.player.travel(combatFrom, combatTo, input.axis, inkHeld, stagger.player.until)
       const cpuTravel = motionFor.cpu.travel(cpuFrom, cpuTo, cpuMovement.axis, isCpuChanting(cpu.view.phase), stagger.cpu.until)
       cpuCastDt = Math.max(0, cpuTo - Math.max(cpuFrom, stagger.cpu.until, motionFor.cpu.lockedUntil))
+      // Only sample ordinary travel. Roll acceleration and partial lock frames
+      // do not carry over as normal movement estimates.
+      if (dt > 0) {
+        observedSpeed.player = combatFrom >= Math.max(stagger.player.until, motionFor.player.lockedUntil)
+          ? playerTravel(1) / dt : 0
+      }
+      if (cpuTo > cpuFrom) {
+        observedSpeed.cpu = cpuFrom >= Math.max(stagger.cpu.until, motionFor.cpu.lockedUntil)
+          ? cpuTravel(1) / (cpuTo - cpuFrom) : 0
+      }
       samplePose = positions.step(playerTravel, cpuTravel,
         stagger.cpu.remaining(cpuTo) > 0 || stagger.player.remaining(combatTo) > 0)
       const before = samplePose(0)
@@ -517,11 +531,22 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     const behavior = spell.behavior
     const visualRadius = Math.min(.29, radius * (.76 + spell.combat.attackRange * .55))
     const penetration = behavior?.aids.includes('penetration')
-    const homing = behavior?.aids.includes('homing') ? behavior.homingTrajectory : null
     const targetId = opponentOf(caster)
-    const aim = createAim(currentAim(caster), Boolean(homing) && !laser)
-    const destination = new T.Vector3(aim.snapshot.x, aim.snapshot.y, aim.snapshot.z)
-    const curve = makeFlight(start, destination, behavior?.trajectory ?? homing, homing, radius, duelMode ? positions.pose.angle : undefined)
+    const now = { player: clock.seconds, cpu: clock.cpuSeconds }
+    const blocked = (id: Fighter) => motionFor[id].view(now[id]).blocked || stagger[id].remaining(now[id]) > 0
+    const current = currentAim(caster)
+    const { curve, destination, homing, travel, correction, arrival } = shotFlight(spell, start, current, radius,
+      duelMode ? { positions, caster, pinned: stagger.player.remaining(now.player) > 0 || stagger.cpu.remaining(now.cpu) > 0,
+        speed: {
+          player: blocked('player') ? 0 : observedSpeed.player,
+          cpu: blocked('cpu') ? 0 : observedSpeed.cpu * clock.cpuRate / clock.view.rate,
+        },
+      } : undefined)
+    const aim = createAim(destination, Boolean(homing) && !laser)
+    if (duelMode) {
+      const point = ({ x, y, z }: Point3) => `(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`
+      lastAim = `${caster === 'player' ? '自分' : 'CPU'} ${spell.name} · 補正 ${correction.toFixed(2)} · 発射時の対象 ${point(current)} → 照準 ${point(destination)} · 推定 ${arrival.toFixed(2)}ゲーム秒`
+    }
     const outbound = destination.clone().sub(curve.getPoint(0.94)).normalize().multiplyScalar(s.penetrationDistance)
     const blast = spell.form === 'burst' || behavior?.effects.some(effect => effect.kind === 'blast' && effect.trigger === 'impact')
     const blastRadius = blast ? spell.combat.attackRange : 0
@@ -610,7 +635,6 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     group.scale.setScalar(visualRadius)
     group.position.copy(start)
     scene.add(group)
-    const travel = curve.getLength() / spell.combat.projectileSpeed!
     const after = penetration ? 0.22 : 0
     const tailGeometry = new T.BufferGeometry()
     const tailPoints = new T.BufferAttribute(new Float32Array(27), 3).setUsage(T.DynamicDrawUsage)
@@ -882,6 +906,8 @@ export function createArena(canvas: HTMLCanvasElement, damageLabel: HTMLOutputEl
     duelMode = nextDuelMode
     input.reset()
     positions.reset()
+    observedSpeed.player = observedSpeed.cpu = 0
+    lastAim = ''
     motionFor.player.reset()
     motionFor.cpu.reset()
     cpuMovement.reset()
