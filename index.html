@@ -40,11 +40,15 @@
         <div id="duel-enemy" class="duel-hp enemy-hp" hidden>
           <div><span id="enemy-name">訓練生 リオ</span><span id="enemy-hp"></span></div>
           <div class="hp-track" id="enemy-bar" role="progressbar" aria-labelledby="enemy-name"><span></span></div>
+          <div id="cpu-barrier" class="barrier-status" hidden><meter aria-label="障壁耐久"></meter><output aria-label="障壁残り時間"></output></div>
         </div>
         <div id="duel-player" class="duel-hp player-hp" hidden>
           <div><span id="player-name">プレイヤー</span><span id="player-hp"></span></div>
           <div class="hp-track" id="player-bar" role="progressbar" aria-labelledby="player-name"><span></span></div>
+          <div id="player-barrier" class="barrier-status" hidden><meter aria-label="障壁耐久"></meter><output aria-label="障壁残り時間"></output></div>
         </div>
+        <output id="cpu-guard" class="guard-notice" aria-live="off" hidden></output>
+        <output id="player-guard" class="guard-notice" aria-live="off" hidden></output>
         <section id="duel-result" class="duel-result" aria-labelledby="duel-outcome" hidden>
           <h2 id="duel-outcome" tabindex="-1" aria-live="polite"></h2>
           <dl class="duel-summary">

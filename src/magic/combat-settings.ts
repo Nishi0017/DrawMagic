@@ -26,7 +26,7 @@ export const combatSettings = {
   delivery: {
     projectile: { power: 1, range: 1, duration: 2.2 },
     laser: { power: .90, range: .66, duration: .27 },
-    barrier: { power: 1, range: 1.65, duration: 1.25 },
+    barrier: { power: 1, range: 1.65, duration: 5 },
   },
   effects: {
     blast: { power: 1.10, range: .24 },
@@ -34,7 +34,14 @@ export const combatSettings = {
     homing: { power: .95, range: 0 },
     penetration: { power: 1.06, range: 0 },
   },
-  barrier: { durabilityFactor: 2.7, minimumDurability: 12, durationPerRing: .08 },
+  barrier: {
+    baseDurability: 60, minimumDurability: 12, maximumDurability: 180, size: [.50, 1.50],
+    affinity: { strong: .50, same: .75, normal: 1, weak: 2 },
+    penetration: .30,
+    geometry: { worldScale: 5.9, minimumSpan: 1, maximumSpan: 3.7, maximumAspect: 5,
+      forward: 1.32, centerHeight: 1.28, floorClearance: .08, halfThickness: .035 },
+    fadeSeconds: .43, feedbackSeconds: .72,
+  },
   penetratingLaserExtraSeconds: .10,
   maximumSingleMultiplier: 3.6,
   paper: { absolutePowerLimit: 180, strongestShotMultiplier: 4 },

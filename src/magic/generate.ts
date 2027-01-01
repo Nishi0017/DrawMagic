@@ -1,6 +1,7 @@
 import type { MagicEvaluation } from '../evaluation/evaluate.ts'
 import type { Sheet } from '../parchment/sheet.ts'
 import type { Shape } from '../recognition/recognize.ts'
+import { distance } from '../recognition/geometry.ts'
 import type { RelationAnalysis } from '../relations/analyze.ts'
 import { calculateCombat, type CombatStats } from './combat.ts'
 import { resolveBehaviors, type MagicBehavior, type Rejection } from './behavior.ts'
@@ -28,8 +29,23 @@ export interface BasicMagic {
   reason: MagicReason
   fusion?: FusionDecision
   evolution?: EvolutionDecision
+  barrierShape?: { width: number; height: number }
   combat: CombatStats
   launch?: { position: { x: number; y: number }; sizeScale: number }
+}
+
+function barrierShapeOf(shape: Shape, paperScale: number) {
+  if (shape.vertices.length !== 4) return { width: shape.size.width / paperScale, height: shape.size.height / paperScale }
+  const edges = shape.vertices.map((a, i) => {
+    const b = shape.vertices[(i + 1) % 4]
+    const length = distance(a, b)
+    return { length, horizontal: Math.abs(a.x - b.x) / Math.max(length, 1e-6) }
+  })
+  const widths = edges[0].horizontal + edges[2].horizontal >= edges[1].horizontal + edges[3].horizontal ? 0 : 1
+  return {
+    width: (edges[widths].length + edges[widths + 2].length) / (2 * paperScale),
+    height: (edges[1 - widths].length + edges[3 - widths].length) / (2 * paperScale),
+  }
 }
 
 export function generateMagic(sheet: Sheet, shapes: Shape[], structure: RelationAnalysis, evaluation: MagicEvaluation, limits: { maxShots?: number } = {}) {
@@ -58,6 +74,10 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
 
   function add(mark: Shape, element: Element, definition: { name: string; form: Form }, reason: MagicReason, group?: Shape[], fusion?: FusionDecision, same?: EvolutionDecision) {
     const behavior = resolved.behavior.get(mark.id)
+    const barrierId = behavior?.applications.find(item => item.role === 'barrier')?.shapeIds[0]
+    const barrier = barrierId ? shapeById.get(barrierId) : definition.form === 'barrier' || definition.form === 'ward' ? mark : undefined
+    const paperScale = Math.min(sheet.width, sheet.height)
+    const barrierShape = barrier && barrierShapeOf(barrier, paperScale)
     const borders = (behavior?.outer.shapeIds ?? []).map(id => {
       const shape = shapeById.get(id)!
       const role = shape.kind === 'ellipse' ? 'speed' as const
@@ -78,6 +98,7 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
       usedStrokeIds: sheet.strokes.filter(stroke => usedIds.has(stroke.id)).map(stroke => stroke.id),
       borders,
       behavior,
+      ...(barrierShape ? { barrierShape } : {}),
       accuracy: scores.length ? Math.round(scores.reduce((sum, x) => sum + x, 0) / scores.length * 10) / 10 : evaluation.accuracy,
       complexity: evaluation.complexity,
       reason,
@@ -148,6 +169,7 @@ export function generateMagic(sheet: Sheet, shapes: Shape[], structure: Relation
       ...spell,
       accuracy: ownsPaper ? evaluation.accuracy : componentAccuracy,
       normalizedSpan,
+      barrierSpan: spell.barrierShape && Math.sqrt(spell.barrierShape.width * spell.barrierShape.height),
       complexity: evaluation.complexity * relevant.length / Math.max(1, shapes.length),
       concentrationCount: spell.evolution?.concentration ? spell.evolution.effectiveCount : 1,
       extraWeights: spell.evolution?.diminishing.weights,

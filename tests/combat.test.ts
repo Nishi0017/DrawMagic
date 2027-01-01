@@ -118,7 +118,7 @@ test('combines evolution, concentration, forms, speed reinforcement and reserved
   const wall = calculateCombat([{ ...standard, form: 'barrier' }], true).stats[0]
   assert.equal(wall.shotCount, 0)
   assert.equal(wall.maxTotalPower, 0)
-  assert.equal(wall.barrierDurability, 54)
+  assert.equal(wall.barrierDurability, 60)
   assert.equal(wall.hitStun.canStagger, false)
 })
 

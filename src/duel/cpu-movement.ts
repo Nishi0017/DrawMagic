@@ -9,7 +9,7 @@ export const cpuMovementSettings = {
 
 const behavior = { idle: [.28, .75], move: [.65, 1.6], pauseChance: .48, turnChance: .65, maxTravelLegs: 2,
   rollCooldown: 2.4, responseDuration: .95, reactionGrace: .25 } as const
-type Difficulty = keyof typeof cpuMovementSettings
+export type Difficulty = keyof typeof cpuMovementSettings
 
 export function isCpuChanting(phase: CpuPhase) {
   return phase === 'prepare' || phase === 'draw' || phase === 'analyze' || phase === 'charge'

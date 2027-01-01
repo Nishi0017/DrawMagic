@@ -1,6 +1,6 @@
 import type { BaseElement, Element } from '../magic/definitions.ts'
 import type { Sheet } from '../parchment/sheet.ts'
-import { mix, type Point } from '../recognition/geometry.ts'
+import { bounds, mix, type Point } from '../recognition/geometry.ts'
 
 export const cpuSettings = {
   firstWait: 3,
@@ -15,14 +15,14 @@ export const cpuSettings = {
   distortion: { offset: 2, rotation: .022, scale: .017, shear: .014, wobble: .52 },
 } as const
 
-export interface CpuRecipe {
+export interface CpuRecipe<E extends Element = Element> {
   name: string
   weight: number
   seconds: number
-  expected: Element
+  expected: E
   rings: number
   shots: number
-  strokes: readonly { points: readonly Point[]; element: BaseElement }[]
+  strokes: readonly { points: readonly Point[]; element: BaseElement | 'neutral' }[]
 }
 
 const p = (x: number, y: number) => ({ x, y })
@@ -60,6 +60,19 @@ export const cpuRecipes: readonly CpuRecipe[] = [
     strokes: [fire, fireCircle(95, 197, 10), fireCircle(165, 197, 14), fireCircle(235, 197, 11)] },
   { name: '雷撃', weight: 8, seconds: 3.5, expected: 'lightning', rings: 0, shots: 1, strokes: [fire, wind] },
   { name: '氷弾', weight: 7, seconds: 3.5, expected: 'ice', rings: 0, shots: 1, strokes: [water, wind] },
+]
+
+const frame = { points: loop([p(100, 88), p(260, 88), p(260, 210), p(100, 210)]), element: 'neutral' } as const
+function guardMark(mark: { points: readonly Point[]; element: BaseElement }) {
+  const { minX, maxX, minY, maxY } = bounds(mark.points)
+  return { element: mark.element, points: mark.points.map(({ x, y }) =>
+    p(180 + (x - (minX + maxX) / 2) * .55, 149 + (y - (minY + maxY) / 2) * .55)) }
+}
+export const cpuGuardRecipes: readonly CpuRecipe<BaseElement | 'neutral'>[] = [
+  { name: '魔力障壁', weight: 1, seconds: 1.1, expected: 'neutral', rings: 0, shots: 0, strokes: [frame] },
+  ...[fire, water, wind, earth].map(mark => ({
+    name: `${mark.element} 障壁`, weight: 1, seconds: 1.65, expected: mark.element, rings: 0, shots: 0, strokes: [guardMark(mark), frame],
+  })),
 ]
 
 export function cpuSheet(recipe: CpuRecipe, random: () => number, amount = 1): Sheet {

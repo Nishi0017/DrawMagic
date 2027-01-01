@@ -13,6 +13,7 @@ type CombatInput = {
   accuracy: number | null
   complexity: number
   normalizedSpan: number
+  barrierSpan?: number
   concentrationCount?: number
 }
 type Activation = { success: boolean; reason: 'low-accuracy' | 'unscored' | null }
@@ -65,7 +66,9 @@ function spellStats(input: CombatInput, extraWeights: readonly number[]) {
   const delivery: Delivery = behavior?.delivery ??
     (form === 'beam' ? 'laser' : form === 'barrier' || form === 'ward' ? 'barrier' : 'projectile')
   const mode = s.delivery[delivery]
-  const size = clamp((input.normalizedSpan - s.size.minimumSpan) / (s.size.maximumSpan - s.size.minimumSpan))
+  const barrier = delivery === 'barrier'
+  const normalizedSpan = barrier ? input.barrierSpan ?? input.normalizedSpan : input.normalizedSpan
+  const size = clamp((normalizedSpan - s.size.minimumSpan) / (s.size.maximumSpan - s.size.minimumSpan))
   const circleLayers = Math.min(behavior?.outer.circleLayers ?? 0, s.circlePower.length - 1)
   const concentration = Math.max(0, (input.concentrationCount ?? 1) - 1)
   const effects = new Set<keyof typeof s.effects>([
@@ -79,14 +82,14 @@ function spellStats(input: CombatInput, extraWeights: readonly number[]) {
     extraWeights.reduce((sum, weight) => sum + weight * s.evolution.extraWeightPower, 0)) : 0
   const modifiers = {
     accuracy: accuracyMultiplier(accuracy ?? 0),
-    size: lerp(...s.size.power, size),
-    complexity: 1 + clamp(input.complexity / 100) * s.complexityBonus,
+    size: barrier ? lerp(...s.barrier.size, size) : lerp(...s.size.power, size),
+    complexity: barrier ? 1 : 1 + clamp(input.complexity / 100) * s.complexityBonus,
     border: s.circlePower[circleLayers],
-    concentration: 1 + s.concentrationBonus[Math.min(concentration, s.concentrationBonus.length - 1)],
+    concentration: barrier ? 1 : 1 + s.concentrationBonus[Math.min(concentration, s.concentrationBonus.length - 1)],
     evolution: evolutionFactor,
     diminishing: 1 + extraPower / evolutionFactor,
     delivery: mode.power,
-    aids: aids.reduce((factor, effect) => factor * effect.power, 1),
+    aids: barrier ? 1 : aids.reduce((factor, effect) => factor * effect.power, 1),
   }
   const rawMultiplier = Object.values(modifiers).reduce((product, factor) => product * factor, 1)
   const powerCap = Math.min(1, s.maximumSingleMultiplier / rawMultiplier)
@@ -95,14 +98,13 @@ function spellStats(input: CombatInput, extraWeights: readonly number[]) {
   const plannedEffect = reservedEffects[baseElement]
   const speedScale = behavior?.outer.bonuses.includes('speed') ? s.speedBorder : 1
   return {
-    baseElement, stage, basePower: base.power, normalizedSpan: input.normalizedSpan,
+    baseElement, stage, basePower: base.power, normalizedSpan,
     accuracy, rank: accuracy === null ? null : rankFor(accuracy), activation, delivery, shotCount,
     projectileSpeed: delivery === 'projectile' ? base.speed * lerp(...s.size.speed, size) * speedScale : null,
     attackRange: lerp(...s.size.range, size) * mode.range + aids.reduce((range, effect) => range + effect.range, 0),
-    durationSeconds: mode.duration + (delivery === 'barrier' ? circleLayers * s.barrier.durationPerRing
-      : delivery === 'laser' && effects.has('penetration') ? s.penetratingLaserExtraSeconds : 0),
-    barrierDurability: delivery === 'barrier' && activation.success
-      ? Math.max(s.barrier.minimumDurability, adjustedPower * s.barrier.durabilityFactor) : null,
+    durationSeconds: mode.duration + (delivery === 'laser' && effects.has('penetration') ? s.penetratingLaserExtraSeconds : 0),
+    barrierDurability: barrier && activation.success
+      ? Math.max(s.barrier.minimumDurability, Math.min(s.barrier.maximumDurability, s.barrier.baseDurability * rawMultiplier * powerCap)) : null,
     statusEffects: plannedEffect ? [{ kind: plannedEffect, chance: null, durationSeconds: null, magnitude: null }] : [],
     modifiers: { ...modifiers, powerCap },
     singlePower: shotCount ? adjustedPower : 0,
