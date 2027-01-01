@@ -1,4 +1,5 @@
 import type { PaperArrival } from '../casting/sync.ts'
+import { createPaperSway, toPaperLocal, type PaperPose } from './sway.ts'
 import { canvasSize } from '../canvas-size.ts'
 import { flightPose, flightTiming, liftSettings, paintLift, peelPose } from './lift.ts'
 import { makeGrain, paintInk, paintPaper } from './paint.ts'
@@ -21,12 +22,15 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   activity?: InkActivity) {
   const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
   const bed = panel.querySelector<HTMLElement>('.paper-bed')!
+  const surface = panel.querySelector<HTMLElement>('.paper-surface')!
   const grip = panel.querySelector<HTMLButtonElement>('#peel')!
   const undo = panel.querySelector<HTMLButtonElement>('#undo')!
   const clear = panel.querySelector<HTMLButtonElement>('#clear')!
   const status = panel.querySelector<HTMLElement>('#paper-status')!
   const ctx = paper.getContext('2d')!
   const grain = makeGrain()
+  const sway = createPaperSway()
+  let pose: PaperPose = { x: 0, y: 0, angle: 0 }
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let sheet: Sheet | undefined
   let latestSent: Sheet | undefined
@@ -40,6 +44,18 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   const flights = new Map<HTMLCanvasElement, number>()
 
   const viewport = () => ({ width: paper.clientWidth, height: paper.clientHeight })
+
+  function updateSway(speed: number, seconds: number) {
+    if (seconds === Infinity || reducedMotion.matches || gesture?.kind === 'peel' || peelView) {
+      sway.reset()
+      speed = 0
+      seconds = 0
+    }
+    pose = sway.step(speed, seconds, paper.clientWidth)
+    const transform = pose.x || pose.y || pose.angle
+      ? `translate(${pose.x}px, ${pose.y}px) rotate(${pose.angle}rad)` : ''
+    if (surface.style.transform !== transform) surface.style.transform = transform
+  }
 
   function updateControls() {
     const blocked = !enabled || Boolean(gesture) || !sheet?.strokes.length
@@ -113,6 +129,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
 
   function sendPaper(distance: number) {
     if (!enabled || !sheet?.strokes.length) return
+    updateSway(0, Infinity)
     const sentSheet = sheet
     latestSent = sentSheet
     const overlay = peelView ?? newOverlay()
@@ -203,11 +220,13 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   }
 
   function point(event: PointerEvent): InkPoint {
-    const box = paper.getBoundingClientRect()
-    const fit = fitSheet(sheet!, box)
+    const box = bed.getBoundingClientRect()
+    const size = { width: box.width, height: box.height }
+    const position = toPaperLocal(event.clientX - box.left, event.clientY - box.top, size.width, size.height, pose)
+    const fit = fitSheet(sheet!, size)
     return {
-      x: (event.clientX - box.left - fit.x) / fit.scale,
-      y: (event.clientY - box.top - fit.y) / fit.scale,
+      x: (position.x - fit.x) / fit.scale,
+      y: (position.y - fit.y) / fit.scale,
       time: Math.max(0, event.timeStamp - firstTime),
     }
   }
@@ -263,6 +282,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   function startPeel(event: PointerEvent) {
     if (!enabled || gesture || event.button !== 0 || !sheet?.strokes.length) return
     stopReturn()
+    updateSway(0, Infinity)
     grip.setPointerCapture(event.pointerId)
     gesture = { kind: 'peel', id: event.pointerId, originX: event.clientX, originY: event.clientY, distance: 0, moved: false }
     updateControls()
@@ -376,6 +396,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt() })
 
   return {
+    updateSway,
     setEnabled(next: boolean) {
       if (next === enabled) return
       enabled = next
@@ -386,6 +407,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     },
     reset() {
       cancelGesture()
+      updateSway(0, Infinity)
       for (const [overlay, id] of flights) {
         cancelAnimationFrame(id)
         overlay.remove()

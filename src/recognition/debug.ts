@@ -77,7 +77,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
   const save = area.querySelector<HTMLButtonElement>('#analysis-export')!
   const overlay = game.querySelector<HTMLCanvasElement>('#analysis-overlay')!
   const ctx = overlay.getContext('2d')!
-  const updateGlow = setupElementGlow(game.querySelector<HTMLElement>('.paper-bed')!)
+  const updateGlow = setupElementGlow(game.querySelector<HTMLElement>('.paper-surface')!)
   let worker: Worker | undefined
   let sheet: Sheet | undefined
   let shapes: Shape[] = []
