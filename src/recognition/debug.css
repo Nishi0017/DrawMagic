@@ -14,7 +14,7 @@
 #analysis-toggle {
   position: absolute;
   z-index: 2;
-  inset: 0.8rem 0.75rem auto auto;
+  inset: calc(0.8rem + env(safe-area-inset-top, 0px)) 0.75rem auto auto;
   min-height: 2.25rem;
 }
 
@@ -25,7 +25,7 @@
 #analysis {
   position: absolute;
   z-index: 2;
-  inset: 4rem 0.75rem auto;
+  inset: calc(4rem + env(safe-area-inset-top, 0px)) 0.75rem auto;
   max-height: calc(100% - 4.6rem);
   overflow: auto;
   box-sizing: border-box;

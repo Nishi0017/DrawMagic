@@ -68,7 +68,7 @@ function color(shape: Shape) {
   return shape.kind === 'unknown' ? '#544853' : colors[shape.order % colors.length]
 }
 
-export function setupRecognitionDebug(game: HTMLElement) {
+export function setupRecognitionDebug(game: HTMLElement, onDraft: (sheet?: Sheet, result?: AnalysisResult) => void) {
   const toggle = game.querySelector<HTMLButtonElement>('#analysis-toggle')!
   const area = game.querySelector<HTMLElement>('#analysis')!
   const list = area.querySelector<HTMLOListElement>('ol')!
@@ -91,6 +91,7 @@ export function setupRecognitionDebug(game: HTMLElement) {
       structure = queue.draft?.structure
       evaluation = queue.draft?.evaluation
       updateGlow(queue.state === 'error' ? undefined : sheet, queue.draft)
+      onDraft(queue.state === 'error' ? undefined : sheet, queue.draft)
       render()
     },
     (cast, sourceSheet) => game.dispatchEvent(new CustomEvent('magic:cast', { bubbles: true, detail: { ...cast, sourceSheet } })),

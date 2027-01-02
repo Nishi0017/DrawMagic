@@ -7,6 +7,9 @@ import { canvasSize } from '../canvas-size.ts'
 import { flightPose, liftSettings, paintLift, peelPose } from './lift.ts'
 import { paintInk } from './paint.ts'
 import { makePaperSkins, visualRandom } from './skins.ts'
+import { createPaperStack } from './stack.ts'
+import { peelColors } from './peel-style.ts'
+import type { AnalysisResult } from '../recognition/protocol.ts'
 import {
   canReleaseSheet, clipToSheet, fitSheet, isOnSheet, peelThreshold,
   type InkPoint, type Sheet, type Stroke,
@@ -34,6 +37,8 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   casting: PaperCasting, activity?: InkActivity) {
   const paper = panel.querySelector<HTMLCanvasElement>('#paper')!
   const bed = panel.querySelector<HTMLElement>('.paper-bed')!
+  const nextPaper = panel.querySelector<HTMLCanvasElement>('.paper-next')!
+  const backing = panel.querySelector<HTMLCanvasElement>('.paper-backing')!
   const surface = panel.querySelector<HTMLElement>('.paper-surface')!
   const grip = panel.querySelector<HTMLButtonElement>('#peel')!
   const undo = panel.querySelector<HTMLButtonElement>('#undo')!
@@ -42,12 +47,10 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   const ctx = paper.getContext('2d')!
   const skins = makePaperSkins()
   const decoration = visualRandom(crypto.getRandomValues(new Uint32Array(1))[0])
-  let skin = Math.floor(decoration() * skins.length)
-  function newSkin() {
-    skin = (skin + 1 + Math.floor(decoration() * (skins.length - 1))) % skins.length
-    paper.dataset.skin = String(skin)
-  }
-  paper.dataset.skin = String(skin)
+  const stack = createPaperStack(skins.length, decoration)
+  const flash = grip.querySelector<SVGPathElement>('.peel-confirm')!
+  let confirmation: Animation | undefined
+  let preview: ReturnType<typeof peelColors>
   const sway = createPaperSway()
   let pose: PaperPose = { x: 0, y: 0, angle: 0 }
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -83,6 +86,36 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     grip.setAttribute('aria-disabled', String(blocked && gesture?.kind !== 'peel'))
   }
 
+  function paintStack() {
+    const { width, height } = viewport()
+    if (!width || !height) return
+    const pixels = canvasSize(width, height, devicePixelRatio)
+    for (const [canvas, skin] of [[nextPaper, stack.next], [backing, stack.backing]] as const) {
+      if (canvas.width === pixels.width && canvas.height === pixels.height && canvas.dataset.skin === String(skin)) continue
+      canvas.width = pixels.width
+      canvas.height = pixels.height
+      canvas.dataset.skin = String(skin)
+      canvas.getContext('2d')!.drawImage(skins[skin], 0, 0, pixels.width, pixels.height)
+    }
+    paper.dataset.skin = String(stack.current)
+  }
+
+  function updateCastPreview(source?: Sheet, result?: AnalysisResult) {
+    preview = source && source === sheet ? peelColors(result?.magic.spells ?? []) : undefined
+    grip.toggleAttribute('data-attuned', !!preview)
+    grip.style.setProperty('--peel-left', preview?.left ?? '')
+    grip.style.setProperty('--peel-right', preview?.right ?? '')
+  }
+
+  function flashFrame() {
+    confirmation?.cancel()
+    flash.style.setProperty('--peel-flash', preview?.left ?? '#e4c390')
+    confirmation = flash.animate([
+      { opacity: reducedMotion.matches ? .36 : .92 },
+      { opacity: 0 },
+    ], { duration: reducedMotion.matches ? 130 : 245, easing: 'ease-out' })
+  }
+
   function repaint() {
     const size = viewport()
     if (size.width === 0 || size.height === 0) return
@@ -92,7 +125,8 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
       paper.height = pixels.height
     }
     ctx.setTransform(pixels.width / size.width, 0, 0, pixels.height / size.height, 0, 0)
-    ctx.drawImage(skins[skin], 0, 0, size.width, size.height)
+    ctx.drawImage(skins[stack.current], 0, 0, size.width, size.height)
+    paintStack()
     if (!sheet) return
     for (const stroke of sheet.strokes) paintInk(ctx, sheet, size, stroke.points, 0)
     if (gesture?.kind === 'ink') {
@@ -108,7 +142,8 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
       bed.classList.add('is-peeling')
     }
     paintLift(peelView, paper, peelPose(distance, paper.clientHeight))
-    grip.classList.toggle('is-ready', distance >= peelThreshold(paper.clientHeight))
+    const progress = Math.min(1, distance / peelThreshold(paper.clientHeight))
+    grip.style.setProperty('--peel-progress', String(progress))
   }
 
   function newOverlay() {
@@ -125,7 +160,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     peelView?.remove()
     peelView = undefined
     bed.classList.remove('is-peeling')
-    grip.classList.remove('is-ready')
+    grip.style.removeProperty('--peel-progress')
   }
 
   function returnPaper(distance: number) {
@@ -174,7 +209,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     }
     const initial = peelPose(distance, size.height)
     const reduced = reducedMotion.matches
-    const art = createCastArt(overlay, skins[skin], sentSheet, size, decoration)
+    const art = createCastArt(overlay, skins[stack.current], sentSheet, size, decoration)
     overlay.classList.add('paper-flight')
     overlay.dataset.castPhase = 'travel'
     overlay.style.width = `${size.width}px`
@@ -277,8 +312,10 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
     }
     flights.set(overlay, requestAnimationFrame(animate))
 
-    newSkin()
+    flashFrame()
+    stack.advance()
     sheet = undefined
+    updateCastPreview()
     nextId = 0
     repaint()
     updateControls()
@@ -436,6 +473,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   })
   observer.observe(paper)
   window.addEventListener('resize', repaint)
+  repaint()
   updateControls()
 
   function cancelGesture(keepInk = false) {
@@ -474,6 +512,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
 
   return {
     updateSway,
+    updateCastPreview,
     cancelFlights,
     setEnabled(next: boolean) {
       if (next === enabled) return
@@ -487,7 +526,9 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
       cancelGesture()
       updateSway(0, Infinity)
       cancelFlights()
-      newSkin()
+      stack.reset()
+      confirmation?.cancel()
+      updateCastPreview()
       sheet = latestSent = undefined
       firstTime = nextId = 0
       status.textContent = ''

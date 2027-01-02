@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#151627">
     <title>描け、魔法</title>
   </head>
@@ -75,13 +75,32 @@
           </div>
         </div>
         <div class="paper-bed">
+          <canvas class="paper-backing" aria-hidden="true"></canvas>
+          <canvas class="paper-next" aria-hidden="true"></canvas>
           <div class="paper-surface">
             <canvas id="paper" aria-label="羊皮紙の描画領域"></canvas>
             <canvas id="analysis-overlay" aria-hidden="true" hidden></canvas>
           </div>
         </div>
         <button id="peel" type="button" aria-label="羊皮紙を送り出す" aria-disabled="true">
-          <span aria-hidden="true">⌃</span> 送り出す
+          <svg class="peel-ornament" viewBox="0 0 480 64" aria-hidden="true" fill="none">
+            <defs>
+              <g id="peel-wing">
+                <path d="M8 49h106l28-8 24 0 29-14 24-1 21-18"/>
+                <path d="M19 54h113l25-8h18l20-10 24-3 21-16"/>
+                <path d="M49 44h62l18-5m35-3 16-7 14-3 24-4 13-12"/>
+                <path d="m18 49 7-6 7 6-7 6zm92 0 9-5 8 3-8 5zm53-8 7-5 7 2-7 5zm37-14 6-5 6 2-6 5z"/>
+                <path d="m38 48 6-6m91 3 10-7m44-7 7-7"/>
+              </g>
+              <path id="peel-trace" d="M8 49h106l28-8h24l29-14 24-1 21-18"/>
+            </defs>
+            <use class="peel-left" href="#peel-wing"/>
+            <use class="peel-right" href="#peel-wing" transform="translate(480 0) scale(-1 1)"/>
+            <path class="peel-seal" d="m240 24 8 12-8 10-8-10zm0 6 4 6-4 5-4-5zm-12 17 12 7 12-7m-12 6v5"/>
+            <use class="peel-flow peel-left" href="#peel-trace"/>
+            <use class="peel-flow peel-right" href="#peel-trace" transform="translate(480 0) scale(-1 1)"/>
+            <path class="peel-confirm" d="M8 49h106l28-8h24l29-14 24-1 21-18 21 18 24 1 29 14h24l28 8h106"/>
+          </svg>
         </button>
         <p id="paper-status" class="visually-hidden" role="status"></p>
       </section>

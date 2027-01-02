@@ -57,7 +57,7 @@ game.addEventListener('magic:cast', event => {
   const cast = (event as CustomEvent<Cast & { sourceSheet: Sheet }>).detail
   sync.accept(cast.sourceSheet, cast)
 })
-const recognition = setupRecognitionDebug(game)
+const recognition = setupRecognitionDebug(game, (sheet, draft) => parchment?.updateCastPreview(sheet, draft))
 game.querySelector('#analysis-toggle')!.addEventListener('click', () => range?.updateTiming())
 parchment = setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena, recognition.update, {
   read: sync.read,
