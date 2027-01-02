@@ -63,6 +63,8 @@ parchment = setupParchment(game.querySelector<HTMLElement>('.parchment')!, arena
   read: sync.read,
   finish: sync.finish,
   observe: () => range?.observeCast(),
+  form: (...args) => range?.formCast(...args),
+  clearForm: sheet => range?.removeFormation(sheet),
   launch: (cast, arrival) => range?.cast(cast, arrival) ?? true,
   clock: now => inDuel ? range?.gameMs ?? now : now,
 }, range?.inkActivity)

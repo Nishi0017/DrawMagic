@@ -14,6 +14,16 @@
           <button id="mode-lab" type="button" aria-pressed="true">魔法実験室</button>
           <button id="mode-duel" type="button" aria-pressed="false">決闘</button>
         </div>
+        <details class="graphics-menu">
+          <summary>画質</summary>
+          <select id="graphics-quality" aria-label="グラフィック品質">
+            <option value="auto">自動</option>
+            <option value="ultra">最高</option>
+            <option value="high">高</option>
+            <option value="medium">中</option>
+            <option value="low">低</option>
+          </select>
+        </details>
         <button id="analysis-toggle" type="button" aria-controls="analysis" aria-pressed="false">解析</button>
         <section id="analysis" aria-labelledby="analysis-title" hidden>
           <header>
