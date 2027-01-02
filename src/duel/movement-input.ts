@@ -20,7 +20,7 @@ export function setupMovementInput(arena: HTMLElement, enabled: () => boolean,
 
   arena.addEventListener('pointerdown', event => {
     if (!enabled() || pointer || event.button !== 0 ||
-        (event.target as Element).closest('button, #analysis, #duel-result')) return
+        (event.target as Element).closest('button, #analysis, #duel-result, .graphics-menu')) return
     event.preventDefault()
     const box = arena.getBoundingClientRect()
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp, axis: 0, flick: true }

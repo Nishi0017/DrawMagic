@@ -28,6 +28,8 @@ export interface InkActivity {
 export interface PaperCasting {
   read(sheet: Sheet): Cast | undefined
   observe(): void
+  form(cast: Cast, arrival: PaperArrival, progress: number, age: number): void
+  clearForm(sheet: Sheet): void
   launch(cast: Cast, arrival: PaperArrival): boolean
   finish(sheet: Sheet): void
   clock(now: number): number
@@ -63,7 +65,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   let peelView: HTMLCanvasElement | undefined
   let returningFrame = 0
   let enabled = true
-  const flights = new Map<HTMLCanvasElement, number>()
+  const flights = new Map<HTMLCanvasElement, { id: number; sheet: Sheet }>()
 
   const viewport = () => ({ width: paper.clientWidth, height: paper.clientHeight })
 
@@ -236,7 +238,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
 
     function animate(now: number) {
       if (document.hidden) {
-        flights.set(overlay, requestAnimationFrame(animate))
+        flights.set(overlay, { id: requestAnimationFrame(animate), sheet: sentSheet })
         return
       }
       if (viewWidth !== innerWidth || viewHeight !== innerHeight) {
@@ -280,16 +282,18 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
               observed = true
               casting.observe()
             }
-            if (step.phase === 'ready' && result) {
+            if (result && performanceInput?.success) {
               const rect = overlay.getBoundingClientRect()
               const view = arena.getBoundingClientRect()
-              settled = casting.launch(result, {
+              const arrival: PaperArrival = {
                 sheet: sentSheet,
                 x: (rect.x + rect.width * art.focus.x - view.x) / view.width,
                 y: (rect.y + rect.height * art.focus.y - view.y) / view.height,
                 width: rect.width / view.width,
                 aspect: size.width / size.height,
-              })
+              }
+              if (step.phase === 'ready') settled = casting.launch(result, arrival)
+              if (!settled) casting.form(result, arrival, step.progress, (now - start) / 1000)
               if (settled) {
                 endedAt = casting.clock(now)
                 art.floating(1, now - start, reduced, .015)
@@ -300,6 +304,7 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
               if (latestSent === sentSheet && !sheet) status.textContent = '発動失敗。次の白紙に描けます。'
             }
             if (settled) {
+              casting.clearForm(sentSheet)
               timeline.finish()
               casting.finish(sentSheet)
             }
@@ -308,9 +313,9 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
         const phase = settled ? failed ? 'failed' : 'released' : step.phase === 'ready' ? 'ink' : step.phase
         if (overlay.dataset.castPhase !== phase) overlay.dataset.castPhase = phase
       }
-      flights.set(overlay, requestAnimationFrame(animate))
+      flights.set(overlay, { id: requestAnimationFrame(animate), sheet: sentSheet })
     }
-    flights.set(overlay, requestAnimationFrame(animate))
+    flights.set(overlay, { id: requestAnimationFrame(animate), sheet: sentSheet })
 
     flashFrame()
     stack.advance()
@@ -503,8 +508,9 @@ export function setupParchment(panel: HTMLElement, arena: HTMLCanvasElement, onS
   document.addEventListener('visibilitychange', () => { if (document.hidden) interrupt() })
 
   function cancelFlights() {
-    for (const [overlay, id] of flights) {
-      cancelAnimationFrame(id)
+    for (const [overlay, flight] of flights) {
+      cancelAnimationFrame(flight.id)
+      casting.clearForm(flight.sheet)
       overlay.remove()
     }
     flights.clear()
